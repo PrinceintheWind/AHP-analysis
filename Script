@@ -1,0 +1,1928 @@
+
+load("all_data.Rdata")
+
+
+require(tidyr)
+require(purrr)
+require(data.table)
+require(dataframeexplorer)
+require(dplyr)
+require(sp)
+require(sf)
+library(raster)
+library(PROJ)
+require(arcgisbinding)
+require(ggplot2)
+library(lubridate)
+library(stringr)
+library(spatstat)
+library(raster)
+library(lwgeom)
+library(terra)
+library(fmsb)
+#require("rnaturalearth") # maps
+#require("rnaturalearthdata") # high-resolution maps
+library(ggplot2)
+library(ggtext)
+library(patchwork)
+library(RColorBrewer)
+require(patchwork)
+require(scales)
+library(ggrepel)
+library(rnaturalearth)
+library(rnaturalearthhires)
+require(viridis)
+require(cowplot)
+require(ggspatial)
+require(patchwork)
+        
+# Create the plot
+ggplot() +
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +  # Plot world_cropped1 first
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 2) +  # Reduced size for visibility
+  coord_sf(crs = st_crs(4326), expand = FALSE) +  # Set CRS and prevent expansion
+  theme_minimal()  # Minimal theme for clarity
+
+remotes::install_github("ropensci/rnaturalearthhires")
+install.packages("rnaturalearthhires", repos = "https://ropensci.r-universe.dev", type = "source")
+ 
+# Get world boundaries (countries)
+world <- ne_countries(scale = "large", returnclass = "sf")
+world <- st_transform(world, crs = 3857)
+#world <- st_transform(world, crs = 4326)
+        
+ocean <- ne_download(scale = "large", type = "ocean", category = "physical", returnclass = "sf")
+ocean <- st_transform(ocean, crs = 3857)
+#ocean <- st_transform(ocean, crs = 4326)
+
+        
+bbox <- st_bbox(c(xmin = 3, ymin = 53, xmax = 9.25, ymax = 56), crs = st_crs(4326))
+bbox_3857 <- st_transform(st_as_sfc(bbox), crs = 3857)
+        
+ocean_cropped <- st_crop(ocean, bbox)
+world_cropped <- st_crop(world, bbox)
+
+
+bbox1 <- st_bbox(c(xmin = 5.5, ymin = 53, xmax = 9.25, ymax = 55.45), crs = st_crs(4326))
+bbox_3857_1 <- st_transform(st_as_sfc(bbox1), crs = 3857)
+
+ocean_cropped1 <- st_crop(ocean_cropped, bbox_3857_1)
+world_cropped1 <- st_crop(world_cropped, bbox_3857_1)
+        
+#0.1 load primary ----
+## CONSERVATION AREAS
+fisheries_mgt <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/OtherUsesNActivities/N2k_DE/Fischereimanagement-v200-2104_p-WGS84-n.shp")
+#fisheries_mgt <- st_transform(fisheries_mgt, crs = 3857)
+fisheries_mgt1 <- head(fisheries_mgt, -1)
+
+
+Sylt <- head(fisheries_mgt1, -1)
+Sylt <- fisheries_mgt1[1:(nrow(fisheries_mgt1)-2), ]
+Sylt <- st_union(Sylt)
+Sylt <- st_sf(geometry = Sylt)
+
+
+Borkum <- tail(fisheries_mgt1, 2)
+Borkum <- st_union(Borkum)
+Borkum <- st_sf(geometry = Borkum)
+
+#EEZ DATA
+DEEEZ <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/DE NS EEZ.shp")
+DEEEZ <- st_transform(DEEEZ, crs = 3857)
+DEEEZ <- st_crop(DEEEZ, bbox_3857)
+DEEEZ1 <- st_crop(DEEEZ, bbox_3857_1)
+
+EEZ <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/DE NS EEZ.shp")
+EEZ <- st_transform(EEZ, crs = 3857)
+
+## CSQUARE
+csquare <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/CSquaresNorthSea_005_wgs84.shp")
+st_crs(csquare)
+csquare <- st_as_sf(csquare, crs = 4326)
+#csquare <- st_transform(csquare, crs = 3857)
+csquare <- csquare %>%
+  dplyr::rename(CSquare = SP_ID)
+
+NS_csquares <- st_intersection(csquare, DEEEZ)
+NS_csquares <- NS_csquares %>%
+  dplyr::select(CSquare, geometry)
+
+NS_csquares_cropped <- st_crop(NS_csquares, bbox_3857)
+
+
+
+#OWF DATA
+OWF <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/new data shapefiles/Windfarms sh/WindFarms20231001.shp")
+OWF <- st_transform(OWF, crs = 3857)
+OWFNS <- subset(OWF, 
+                Country == "DE" & 
+                  WindfarmSt %in% c("Fully Commissioned"))
+
+OWFNS <- OWFNS[st_intersects(OWFNS, DEEEZ, sparse = FALSE), ]
+
+OWFNScc <- OWFNS
+
+unique(OWF$WindfarmSt)
+
+OWFNS_future <- subset(OWF, 
+                Country == "DE" & 
+                  WindfarmSt %in% c("Fully Commissioned", "Concept/Early Planning", "Consent Authorised", "Under Construction",
+                                    "Partial Generation/Under Construction", "Pre-Construction", "Consent Application Submitted",
+                                    "Development Zone" ))
+
+OWFNS_future <- OWFNS_future[st_intersects(OWFNS_future, DEEEZ, sparse = FALSE), ]
+
+
+
+
+
+
+
+
+
+GNS <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/eez_iho.shp")
+GNS <- st_transform(GNS, crs = 3857)
+GNS <- st_crop(GNS, st_bbox(bbox_3857))
+
+GNS1 <- st_crop(GNS, st_bbox(bbox_3857_1))
+
+#WORLD DATA
+
+
+
+
+
+
+# 12NM
+NM <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/World_12NM_v4_20231025/eez_12nm_v4.shp")
+NM <- st_transform(NM, crs = 3857)
+NM <- dplyr::filter (NM, TERRITORY1 == "Germany")
+NM <- st_crop(NM, st_bbox(bbox_3857))
+
+### PB
+PB <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/plaicebox/DB_PlaiceBox_WGS84_vTIwi_Jan2001_G.shp")
+PB <- st_transform(PB, crs = 3857)
+PB <- st_crop(PB, st_bbox(bbox_3857))
+
+#PB_bbox <- st_sfc(
+ # st_polygon(list(matrix(
+  #  c(6, 55.25, 9, 55.25, 9, 54, 5, 54, 6, 55.25), 
+   # ncol = 2, byrow = TRUE
+  #))), 
+  #crs = 4326
+#)
+
+#PB_bbox <- st_transform(PB_bbox, crs = 3857)
+#PB_cropped <- st_crop(PB, DEEEZ)
+
+#FOUNDATION AND SPECIES DATA
+OWFfoundation <- st_read("C:/Users/Bonsu/Documents/ArcGIS/Projects/Turbineshp.shp")
+OWFfoundation <- st_transform(OWFfoundation, crs = 3857)
+
+OWFSpeciesOverlap <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/speciesprevalence/owf_species_ca_overlap.shp")
+OWFSpeciesOverlap <- st_transform(OWFSpeciesOverlap, crs = 3857)
+
+## ## ## create a vesselcharacteristics table bz joining all vessels data from FIFA_ACTIV VESSEL REGISTRY DATA
+GR_2023 <- read.csv ("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/German fleet register/FIFAAKTIV_2023clean.csv")
+GR_2023 <- GR_2023 %>% rename(VE_REF = eunr)
+GR_2022 <- read.csv ("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/German fleet register/final_fifaaktiv_bis_2022_ble.csv")
+GR_2022 <- GR_2022 %>% 
+  rename(VE_REF = eunr) %>%
+  dplyr::select(-gueltig_von, -gueltig_bis)
+GR_2019 <- read.csv ("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/German fleet register/final_fifaaktiv_bis_2019_ble.csv")
+GR_2019 <- GR_2019 %>% 
+  rename(VE_REF = eunr) %>%
+  dplyr::select(-gueltig_von, -gueltig_bis)
+GR_2018 <- read.csv ("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/German fleet register/final_fifaaktiv_bis_2018_ble.csv")
+GR_2018 <- GR_2018 %>% 
+  rename(VE_REF = eunr) %>%
+  dplyr::select(-gueltig_von, -gueltig_bis)
+GR_2017 <- read.csv ("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/German fleet register/final_fifaaktiv_bis_2017_ble.csv")
+GR_2017 <- GR_2017 %>% 
+  rename(VE_REF = eunr) %>%
+  dplyr::select(-gueltig_von, -gueltig_bis)
+
+
+all_vessels <- bind_rows(GR_2023, GR_2017) %>%
+  distinct(VE_REF, .keep_all = TRUE)  # Keep the first occurrence of each unique VE_REF
+
+
+# load secondary data ---------------------------------
+#FISHERIES DATA
+load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2017.RData")
+VMSlog_2017 <- tacsatEflalo 
+rm(tacsatEflalo)
+load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2018.RData")
+VMSlog_2018 <- tacsatEflalo 
+rm(tacsatEflalo)
+load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2019.RData")
+VMSlog_2019 <- tacsatEflalo 
+rm(tacsatEflalo)
+load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2020.RData")
+VMSlog_2020 <- tacsatEflalo 
+rm(tacsatEflalo)
+load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2021.RData")
+VMSlog_2021 <- tacsatEflalo 
+rm(tacsatEflalo)
+load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2022.RData")
+VMSlog_2022 <- tacsatEflalo 
+rm(tacsatEflalo)
+load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2023.RData")
+VMSlog_2023 <- tacsatEflalo 
+rm(tacsatEflalo)
+
+
+load("Q:/Transfer/Prince/v20240710/cleanEflalo_2017.RData")
+cleanEflalo_2017 <- eflalo
+rm(eflalo)
+load("Q:/Transfer/Prince/v20240710/cleanEflalo_2018.RData")
+cleanEflalo_2018 <- eflalo
+rm(eflalo)
+load("Q:/Transfer/Prince/v20240710/cleanEflalo_2019.RData")
+cleanEflalo_2019 <- eflalo
+rm(eflalo)
+load("Q:/Transfer/Prince/v20240710/cleanEflalo_2020.RData")
+cleanEflalo_2020 <- eflalo
+rm(eflalo)
+load("Q:/Transfer/Prince/v20240710/cleanEflalo_2021.RData")
+cleanEflalo_2021 <- eflalo
+rm(eflalo)
+load("Q:/Transfer/Prince/v20240710/cleanEflalo_2022.RData")
+cleanEflalo_2022 <- eflalo
+rm(eflalo)
+load("Q:/Transfer/Prince/v20240710/cleanEflalo_2023.RData")
+cleanEflalo_2023 <- eflalo
+rm(eflalo)
+
+
+#0.2 clean data to keep VE_COU and EEZ ----
+VMSlog_2017DE <- subset(VMSlog_2017, EEZ == "DEU")
+VMSlog_2018DE <- subset(VMSlog_2018, EEZ == "DEU")
+VMSlog_2019DE <- subset(VMSlog_2019, EEZ == "DEU")
+VMSlog_2020DE <- subset(VMSlog_2020, EEZ == "DEU")
+VMSlog_2021DE <- subset(VMSlog_2021, EEZ == "DEU")
+VMSlog_2022DE <- subset(VMSlog_2022, EEZ == "DEU")
+VMSlog_2023DE <- subset(VMSlog_2023, EEZ == "DEU")
+
+
+#0.3 create unique FT_REF ----
+VMSlog_2017DEU <- VMSlog_2017DE %>%
+  mutate(FT_REF_uni = paste0("2017_", FT_REF)) %>%
+  relocate(FT_REF_uni, .before = 1)
+
+VMSlog_2018DEU <- VMSlog_2018DE %>%
+  mutate(FT_REF_uni = paste0("2018_", FT_REF)) %>%
+  relocate(FT_REF_uni, .before = 1)
+
+VMSlog_2019DEU <- VMSlog_2019DE %>%
+  mutate(FT_REF_uni = paste0("2019_", FT_REF)) %>%
+  relocate(FT_REF_uni, .before = 1)
+
+VMSlog_2020DEU <- VMSlog_2020DE %>%
+  mutate(FT_REF_uni = paste0("2020_", FT_REF)) %>%
+  relocate(FT_REF_uni, .before = 1)
+
+VMSlog_2021DEU <- VMSlog_2021DE %>%
+  mutate(FT_REF_uni = paste0("2021_", FT_REF)) %>%
+  relocate(FT_REF_uni, .before = 1)
+
+VMSlog_2022DEU <- VMSlog_2022DE %>%
+  mutate(FT_REF_uni = paste0("2022_", FT_REF)) %>%
+  relocate(FT_REF_uni, .before = 1)
+
+VMSlog_2023DEU <- VMSlog_2023DE %>%
+  mutate(FT_REF_uni = paste0("2023_", FT_REF)) %>%
+  relocate(FT_REF_uni, .before = 1)
+
+
+#0.4 add harbor per trip, per year ----
+unique_17 <- cleanEflalo_2017 %>%
+  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
+  distinct(FT_REF, .keep_all = TRUE)
+VMSlog_2017FT <- VMSlog_2017DEU %>%
+  left_join(unique_17 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
+  relocate(FT_DHAR, .before = 2) %>%
+  relocate(FT_LHAR, .before = 3)
+
+unique_18 <- cleanEflalo_2018 %>%
+  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
+  distinct(FT_REF, .keep_all = TRUE)
+VMSlog_2018FT <- VMSlog_2018DEU %>%
+  left_join(unique_18 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
+  relocate(FT_DHAR, .before = 2) %>%
+  relocate(FT_LHAR, .before = 3)
+
+unique_19 <- cleanEflalo_2019 %>%
+  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
+  distinct(FT_REF, .keep_all = TRUE)
+VMSlog_2019FT <- VMSlog_2019DEU %>%
+  left_join(unique_19 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
+  relocate(FT_DHAR, .before = 2) %>%
+  relocate(FT_LHAR, .before = 3)
+
+unique_20 <- cleanEflalo_2020 %>%
+  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
+  distinct(FT_REF, .keep_all = TRUE)
+VMSlog_2020FT <- VMSlog_2020DEU %>%
+  left_join(unique_20 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
+  relocate(FT_DHAR, .before = 2) %>%
+  relocate(FT_LHAR, .before = 3)
+
+unique_21 <- cleanEflalo_2021 %>%
+  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
+  distinct(FT_REF, .keep_all = TRUE)
+VMSlog_2021FT <- VMSlog_2021DEU %>%
+  left_join(unique_21 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
+  relocate(FT_DHAR, .before = 2) %>%
+  relocate(FT_LHAR, .before = 3)
+
+unique_22 <- cleanEflalo_2022 %>%
+  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
+  distinct(FT_REF, .keep_all = TRUE)
+VMSlog_2022FT <- VMSlog_2022DEU %>%
+  left_join(unique_22 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
+  relocate(FT_DHAR, .before = 2) %>%
+  relocate(FT_LHAR, .before = 3)  
+
+unique_23 <- cleanEflalo_2023 %>%
+  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
+  distinct(FT_REF, .keep_all = TRUE)
+VMSlog_2023FT <- VMSlog_2023DEU %>%
+  left_join(unique_23 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
+  relocate(FT_DHAR, .before = 2) %>%
+  relocate(FT_LHAR, .before = 3)
+
+
+#0.5 merge all data -------
+VMS_17_23 <- bind_rows(VMSlog_2017FT, VMSlog_2018FT, VMSlog_2019FT, VMSlog_2020FT, VMSlog_2021FT, VMSlog_2022FT, VMSlog_2023FT)
+
+
+
+
+
+
+
+
+### load data from here -------------------
+VMS_17_23 <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/From R/excel outputs/VMS_17_23.csv")
+
+#0.6 add harbor -------
+harbor <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/OtherUsesNActivities/harbours.csv")
+harbor <- st_as_sf(harbor, coords = c("lon", "lat"), crs = 4326)
+
+##add other harbours
+new_rows <- st_sf(
+  name = c("WILHELMSHAVEN", "NORDERNEY", "NEUSTADT, HOLSTEIN", "KOLBERG", "WITTDUEN", "SPIECKEROOG I.", "LANGEOOG, INSEL", "TEMUEZEN", "MUKRAN", "NESSMERSIEL"),
+  harbour = c("WILHELMSHAVEN", "NORDERNEY", "NEUSTADT, HOLSTEIN", "KOLBERG", "WITTDUEN", "SPIECKEROOG I.", "LANGEOOG, INSEL", "TEMUEZEN", "MUKRAN", "NESSMERSIEL"),# New names
+  geometry = st_sfc(
+    st_point(c(8.14033, 53.51817)),
+    st_point(c(7.13618, 53.73784)),
+    st_point(c(10.81172, 54.10264)),
+    st_point(c(15.55348, 54.18592)),
+    st_point(c(8.38321, 54.63224)),
+    st_point(c(7.697693, 53.76508)),
+    st_point(c(7.495911, 53.72467)),
+    st_point(c(3.81387, 51.3372)),
+    st_point(c(13.58732, 54.48507)),
+    st_point(c(7.35993, 53.68387))
+  )
+)
+
+st_crs(new_rows) <- st_crs(harbor)
+#st_crs(new_rows)
+
+harbor <- harbor %>%
+  bind_rows(new_rows)
+
+harbor_sf <- st_transform(harbor, crs = 3857)
+
+#st_crs(harbor)
+
+
+harbor_sf$harbour <- toupper(harbor_sf$harbour)
+
+harbor_sf <- harbor_sf %>%
+  rename(HARB_geom = geometry)
+
+harbor_sf <- harbor_sf %>%
+  distinct(harbour, .keep_all = TRUE)
+
+
+Harbor <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/codetransl_ort.csv")
+Harbor <- Harbor %>%
+  add_row(CODE_ORT = "DESPI", NAME_ORT = "SPIECKEROOG I.",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "DELGO", NAME_ORT = "LANGEOOG, INSEL",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "NLTMZ", NAME_ORT = "TEMUEZEN",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "DEMUK", NAME_ORT = "MUKRAN",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "DENES", NAME_ORT = "NESSMERSIEL",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "DENHO", NAME_ORT = "NEUSTADT, HOLSTEIN",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA)
+
+
+## replace empty name orts
+nullport <- data.frame(
+  CODE_ORT = c("DESKQ", "DE69S"),
+  NAME_ORT = c("STRUKKAMP", "WITTDUEN") # Empty `nameort`
+)
+
+Harbor <- Harbor %>%
+  left_join(nullport, by = "CODE_ORT") %>%
+  mutate(NAME_ORT = ifelse(NAME_ORT.x == "", coalesce(NAME_ORT.y, NAME_ORT.x), NAME_ORT.x)) %>%
+  dplyr::select(CODE_ORT, NAME_ORT)
+
+#codeort = c("DEWFV", "DESKQ", "DE69S", "DE65G", "DERUR", "DEOOF"),
+
+#extra <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/OtherUsesNActivities/portvesselsbytypePoint.shp")
+#extra2 <- st_read("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/OtherUsesNActivities/vp/portvesselsbytypePoint.shp")
+
+
+#unique(empty$FT_REF_uni)
+
+##  create empty columns for departure and landing harbour -----
+VMS_17_23 <- VMS_17_23 %>%
+  mutate(DHARB = NA) %>%   # Add the new column with NA values
+  relocate(DHARB, .before = 4)  # Move the new column to the desired position
+VMS_17_23 <- VMS_17_23 %>%
+  mutate(LHARB = NA) %>%   # Add the new column with NA values
+  relocate(LHARB, .before = 5)  # Move the new column to the desired position
+
+## fill DHARB and LHARB -------
+# Fill DHARB using Harbor table
+VMS_17_23_HARB <- VMS_17_23 %>%
+  left_join(Harbor %>% dplyr::select(CODE_ORT, NAME_ORT), by = c("FT_DHAR" = "CODE_ORT")) %>%
+  mutate(DHARB = ifelse(is.na(DHARB), NAME_ORT, DHARB)) %>%
+  dplyr::select(-NAME_ORT)  # Remove temporary column if not needed
+# Fill LHARB using Harbor table
+VMS_17_23_HARB <- VMS_17_23_HARB %>%
+  left_join(Harbor %>% dplyr::select(CODE_ORT, NAME_ORT), by = c("FT_LHAR" = "CODE_ORT")) %>%
+  mutate(LHARB = ifelse(is.na(LHARB), NAME_ORT, LHARB)) %>%
+  dplyr::select(-NAME_ORT)  # Remove temporary column if not needed
+
+
+## add harbour geometries ------
+#departure geometry
+work <- VMS_17_23_HARB %>%
+  left_join(harbor_sf %>%
+              dplyr::select(harbour, HARB_geom), by = c("DHARB" = "harbour"))
+work <- work %>%
+  rename(DHARB_geom = HARB_geom) %>%
+  relocate(DHARB_geom, .before = 6)
+#landing geometry  
+work <- work %>%
+  left_join(harbor_sf %>%
+              dplyr::select(harbour, HARB_geom), by = c("LHARB" = "harbour"))
+work <- work %>%
+  rename(LHARB_geom = HARB_geom) %>%
+  relocate(LHARB_geom, .before = 7)
+
+
+rm(VMS_17_23_HARB)
+ 
+#empty <- work %>%
+#  dplyr::filter(sf::st_is_empty(LHARB_geom) & sf::st_is_empty(DHARB_geom))
+
+  #empty <- work %>%
+#  dplyr::filter(sf::st_is_empty(LHARB_geom))
+
+  #unique(empty$FT_REF_uni)
+
+# FINAL OUTPUT STEP 0 -------------------------
+
+
+
+setwd("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/R working directory")
+save.image("all_data.Rdata")
+
+
+
+
+
+
+#1: CRITERIA DATA CODING ----------------------
+
+###1.1.1 hotspot of fpo only -----
+FPO <- subset(work, LE_GEAR == "FPO")
+FPO_geom <- st_as_sf(FPO, coords = c("SI_LONG", "SI_LATI"), crs = 4326)
+FPO_geom <- st_transform(FPO_geom, crs = 3857)
+
+
+
+### calculate activity ----
+summary_FPO_activity <- FPO_geom %>%
+  group_by(CSquare) %>%
+  summarise(
+    avg_effort = mean(eff_hrs, na.rm = TRUE),
+    avg_landings = mean(cat_kg, na.rm = TRUE),
+    avg_CPUE = mean(cat_kg/eff_hrs, na.rm = TRUE),
+    geometry = first(geometry)  # Retain the first geometry in the group
+  ) %>%
+  ungroup()
+summary_FPO_activity <- st_as_sf(summary_FPO_activity)
+
+###plot--------
+ggplot() +
+  geom_sf(data = NM, fill = NA, color = "grey80", alpha = 0.5, linetype = "dashed") +
+  geom_sf(data = world, fill = "grey80", color = NA, size = 0.3) +
+  geom_sf(data = ocean, fill = "grey80", color = NA, size = 0.3) +
+  geom_sf(data = DEEEZ, fill = NA, color = "black", alpha = 0.5) +  # EEZ layer
+  geom_sf(data = summary_FPO_activity, aes(fill = avg_CPUE), color = NA) +   # Fill based on avg_effort
+  scale_fill_gradient(low = "lightgreen", high = "darkgreen") +     # Gradient for avg_effort
+  geom_sf(data = OWFNS, fill = "grey20", color = "darkgrey", alpha = 0.7) +  # OWFNS layer
+  labs(
+    fill = "CPUE (kg)"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 16, face = "bold"),  # Center and style title
+    legend.text = element_text(size = 10)    # Style legend text
+  )
+
+
+
+
+##1.1 FISHING HOTSPOTS in the North Sea ----
+## formula 2
+# Convert to spatial points for KDE analysis
+coords <- st_coordinates(st_centroid(summary_FPO_activity))
+values <- summary_FPO_activity$avg_CPUE
+
+# Remove rows with missing coordinates
+valid_coords <- coords[!is.na(coords[,1]) & !is.na(coords[,2]), ]
+valid_values <- values[!is.na(coords[,1]) & !is.na(coords[,2])]
+
+window <- owin(
+  xrange = range(valid_coords[,1]), 
+  yrange = range(valid_coords[,2])
+)
+
+# Create the point pattern with valid coordinates and fishing values as marks
+ppp_data <- ppp(
+  x = valid_coords[,1], 
+  y = valid_coords[,2], 
+  window = window
+)
+
+# Assign fishing values as marks
+marks(ppp_data) <- valid_values
+
+#print(length(valid_coords[,1]))  # Should match
+#print(length(valid_values))
+
+# Calculate kernel density
+density <- density.ppp(ppp_data, sigma = 20000, weights = valid_values, positive = TRUE)  # Adjust 'sigma' for smoothing
+
+# Convert density to a raster for ggplot
+density_raster <- raster(density)
+
+# Plot the KDE map
+ggplot() +
+  geom_sf(data = world_cropped, fill = "grey80", color = NA, size = 0.3) +
+  geom_raster(data = as.data.frame(density_raster, xy = TRUE), 
+              aes(x = x, y = y, fill = layer)) +
+  scale_fill_gradient(low = "yellow", high = "red", name = "Density") +
+  geom_sf(data = DEEEZ, fill = NA, color = "black") +
+  geom_sf(data = OWFNS, fill = "darkgrey", color = "darkgrey", alpha = 0.7) +
+  #  geom_sf(data = avgCPUE, fill = "lightgrey", color = NA) +# Add OWFcc layer
+  theme_minimal()
+
+
+
+
+
+### distance to hotspot --------
+# Define a threshold for hotspots (e.g., 90% of the maximum density)
+threshold <- 0.9 * max(values(density_raster), na.rm = TRUE)
+
+# Create a binary raster where hotspots are 1 and others are NA
+hotspot_raster <- density_raster
+values(hotspot_raster)[values(hotspot_raster) < threshold] <- NA
+
+# Convert binary raster to polygons
+hotspot_polygons <- rasterToPolygons(hotspot_raster, dissolve = TRUE)
+hotspot_sf <- st_as_sf(hotspot_polygons)
+
+# Calculate centroids for each hotspot
+hotspot_centroids <- st_centroid(hotspot_sf)
+st_crs(hotspot_sf) <- st_crs(OWFNS)
+# Ensure OWF is in the same CRS as the hotspots
+st_crs(hotspot_centroids) <- st_crs(OWFNS)
+OWFNS <- st_transform(OWFNScc, st_crs(hotspot_centroids))
+
+
+# Calculate distances
+distanceshot <- st_distance(OWFNS, hotspot_centroids)
+
+# Convert distances to a matrix for analysis
+dist_matrix <- as.matrix(distanceshot/1000)
+
+# Add the minimum distance to each OWF
+OWFNS$distance_to_nearest_hotspot <- apply(dist_matrix, 1, min)
+
+Hotspot_criteria <- OWFNS %>%
+  dplyr::select(1,31)
+
+Hotspot_criteria <- Hotspot_criteria[Hotspot_criteria$WindfarmId != "DE77", ]
+
+Hotspot_criteria <- Hotspot_criteria %>%
+  dplyr::rename(WindfarmID = WindfarmId)
+ 
+
+
+ggplot() +
+  geom_sf(data = world_cropped, fill = "grey80", color = NA, size = 0.3) +
+  geom_sf(data = OWFNS, aes(color = distance_to_nearest_hotspot), size = 2) +
+  geom_sf(data = hotspot_sf, fill = "orange", alpha = 0.5) +
+  geom_sf(data = hotspot_centroids, color = "red", size = 3) +
+  geom_sf(data = DEEEZ, fill = NA, color = "black") +
+  #  geom_sf(data = OWFNS, fill = "darkgrey", color = "darkgrey", alpha = 0.7) +
+  labs(
+    color = "Distance (m)"
+  ) +
+  theme_minimal()
+
+
+
+##1.2 DISTANCE TO MAIN FISHING HARBORS (use the average distance from most used harbors) ---------
+### select needed columns ------
+FPO_csq <- left_join(FPO, csquare, by = "CSquare")
+distance_columns <- FPO_csq %>%
+  dplyr::select(1:28, 257:259)
+
+distance_columns <- st_as_sf(distance_columns, coords = c("SI_LONG", "SI_LATI"), crs = 4326)
+distance_columns <- st_transform(distance_columns, crs = 3857)
+
+
+### what is the most used home harbour -----------
+#count of dep harb by trip
+
+most_used_deharb <- distance_columns %>%
+  group_by(FT_REF_uni, DHARB) %>%
+  summarise(count = n(), .groups = "drop") %>%  # Count occurrences of each deharb per FT_REF_uni
+  group_by(FT_REF_uni) %>%
+  slice_max(count, n = 1, with_ties = FALSE) %>%  # Select the deharb with the highest count
+  ungroup()
+
+Dharbused <- most_used_deharb %>%
+ count(DHARB, name = "count") %>%
+  arrange(desc(count))
+
+
+### what is the most used landing harbour -----------
+#count of lan harb by trip
+most_used_lanharb <- distance_columns %>%
+  group_by(FT_REF_uni, LHARB) %>%
+  summarise(count = n(), .groups = "drop") %>%  # Count occurrences of each deharb per FT_REF_uni
+  group_by(FT_REF_uni) %>%
+  slice_max(count, n = 1, with_ties = FALSE) %>%  # Select the deharb with the highest count
+  ungroup()
+
+Lharbused <- most_used_lanharb %>%
+  count(LHARB, name = "count") %>%
+  arrange(desc(count))
+
+
+
+## NOT IMPORTANT BELOW
+### add distances of the of OWF to main departure harbours ----------
+################################################
+total_landings_by_port <- distance_columns %>%
+  group_by(DHARB) %>%
+  summarise(total_landings = sum(cat_kg, na.rm = TRUE))
+
+
+summary_harbors <- distance_columns %>%
+  dplyr::filter(DHARB %in% c("NORDDEICH", "ACCUMERSIEL", "HELGOLAND"))
+  group_by(DHARB) %>%
+  summarise(count = n())
+
+
+  summary_norddeich <- distance_columns %>%
+    dplyr::filter(DHARB %in% c("NORDDEICH"))
+
+HarbDist <- st_distance(OWFNS, summary_norddeich)
+dist_harb <- as.matrix(HarbDist/1000)
+median(dist_allHarb)
+
+################################
+
+NORDDEICH_harbor <- harbor_sf %>%
+  dplyr::filter(harbour == "NORDDEICH")
+
+NorddeichDist <- st_distance(OWFNScc, NORDDEICH_harbor)
+dist_matrixN <- as.matrix(NorddeichDist/1000)
+
+
+
+Distance_criteria  <- OWFNScc  # start criteria as the new OWF for analysis
+Distance_criteria$NorddeichDist <- apply(dist_matrixN, 1, min)
+Distance_criteria <- Distance_criteria %>%
+  filter(row_number() != 24) %>%
+  dplyr::rename(WindfarmID = WindfarmId)
+
+
+
+Distances <- Distance_criteria %>%
+  left_join(
+    Hotspot_criteria %>%
+      st_drop_geometry() %>%
+      dplyr::select(WindfarmID, distance_to_nearest_hotspot),
+    by = "WindfarmID"
+  )
+
+
+
+##1.3 AGE OF WIND FARM----
+Age_criteria <- Distances %>%
+  mutate(ProjFullCo = ymd(ProjFullCo))
+current_year <- 2024
+Age_criteria <- Age_criteria %>%
+  mutate(Age = current_year - year(ProjFullCo))
+
+
+##1.4 OWF FOUNDATION TYPES----
+Foundation_Type <- OWFfoundation %>%
+  st_drop_geometry() %>%
+  dplyr::select(WindfarmID, Foundation)
+
+grouped_foundation <- Foundation_Type %>%
+  group_by(WindfarmID) %>%
+  reframe(Foundation = unique(Foundation))
+
+Foundation_criteria <- Age_criteria %>%
+  left_join(grouped_foundation, by = "WindfarmID")
+
+Foundation_criteria <- Foundation_criteria[Foundation_criteria$WindfarmID != "DE77", ]
+
+Foundation_criteria <- Foundation_criteria %>%
+  slice(-c(2, 22))
+
+
+##1.5 DEVELOPER EXPERIENCE----  
+Developer_criteria <- Foundation_criteria %>%
+  mutate(Experience = case_when(
+    Operators == "Ørsted" ~ "2",
+    Operators == "Vattenfall" ~ "2",
+    Operators == "RWE" ~ "1", # Assuming active is the desired value for "RWE"
+    TRUE ~ "0"  # All other company names
+  ))
+
+##1.4. cont.. FOUNDATION TYPES----  
+Foundation_criteria <- Developer_criteria %>%
+  mutate(FoundationType = case_when(
+    Foundation == "Jacket (Piled)" ~ "1",
+    Foundation == "Jacket (Suction Bucket)" ~ "1",
+    Foundation == "Tripod" ~ "2",
+    Foundation == "Tripile" ~ "2",
+    Foundation == "Monopile" ~ "3",
+    TRUE ~ "0"  # All other company names
+  ))
+
+#Foundation_criteria <- Foundation_criteria %>%
+ # slice(-c(2, 22))
+
+
+##1.6 SPECIES PREVALENCE ----  
+
+gdb_path <- "P:/Thuenen/All/Marine_Plan/files/EUSeaMap_2023.gdb"
+st_layers(gdb_path)  # Check available layers
+habitat_data1 <- st_read(gdb_path, layer = "EUSeaMap_2023")
+
+habitat_data_EPSG3857 <- st_transform(habitat_data1, crs = 3857)
+Habitat_GNS <- st_intersection(habitat_data_EPSG3857, GNS)
+
+
+
+
+n_habitats <- length(unique(Habitat_GNS$MSFD_BBHT))
+palette <- brewer.pal(min(n_habitats, 12), "Set3")  # Set3 handles up to 12 distinct colors
+if(n_habitats > 12){
+  palette <- colorRampPalette(brewer.pal(12, "Set3"))(n_habitats)
+}
+
+
+
+ggplot() +
+  geom_sf(data = world_cropped, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped, fill = "lightblue", color = NA) +
+  geom_sf(data = Habitat_GNS, aes(fill = MSFD_BBHT), color = NA) +
+  scale_fill_manual(values = palette, na.value = NULL) +  # no NA in legend
+  geom_sf(data = Sylt, fill = NA, color = "black", size = 5) +
+  geom_sf(data = Borkum, fill = NA, color = "black", size = 5) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  theme_minimal() +
+  theme(
+    legend.position = c(0.01, 0.01),
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.8), color = NA),
+    legend.text = element_text(size = 6),
+    legend.key.size = unit(0.5, "cm"),
+    legend.title = element_text(size = 8, face = "bold"),
+    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/habitat.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+
+
+# Create color mapping by category content
+Habitat_GNS_colored <- Habitat_GNS %>%
+  mutate(
+    category = case_when(
+      grepl("rock", MSFD_BBHT, ignore.case = TRUE) ~ "rock",
+      grepl("coarse", MSFD_BBHT, ignore.case = TRUE) ~ "coarse",
+      grepl("sand", MSFD_BBHT, ignore.case = TRUE) ~ "sand",
+      grepl("mud", MSFD_BBHT, ignore.case = TRUE) ~ "mud",
+      grepl("mixed", MSFD_BBHT, ignore.case = TRUE) ~ "mixed",
+      TRUE ~ "other"
+    )
+  )
+
+# Generate unique values
+habitat_types <- unique(Habitat_GNS_colored$MSFD_BBHT)
+
+# Create named color vector by MSFD_BBHT content
+brown_shades <- c("#8B4513", "#CD853F")
+green_shades <- c("#8FBC8F", "#66CBAA", "#006400")
+blue_shades  <- c("#4682B4", "#5F9EA0", "#87CEEB")
+yellow_shades  <- c("lemonchiffon", "khaki", "lightyellow")
+plum_shades  <- c("plum", "plum1", "plum4")
+grey_shades  <- c("grey")
+
+
+# Assign colors manually
+color_map <- setNames(rep(NA, length(habitat_types)), habitat_types)
+rock_i <- grepl("rock", habitat_types, ignore.case = TRUE)
+coarse_i <- grepl("coarse", habitat_types, ignore.case = TRUE)
+sand_i <- grepl("sand", habitat_types, ignore.case = TRUE)
+mud_i <- grepl("mud", habitat_types, ignore.case = TRUE)
+mixed_i <- grepl("mixed", habitat_types, ignore.case = TRUE)
+other_i <- !(NA)
+
+color_map[rock_i] <- brown_shades[seq_len(sum(rock_i)) %% length(brown_shades) + 1]
+color_map[coarse_i] <- green_shades[seq_len(sum(coarse_i)) %% length(green_shades) + 1]
+color_map[sand_i] <- yellow_shades[seq_len(sum(sand_i)) %% length(yellow_shades) + 1]
+color_map[mud_i] <- blue_shades[seq_len(sum(mud_i)) %% length(blue_shades) + 1]
+color_map[mixed_i] <- plum_shades[seq_len(sum(mixed_i)) %% length(plum_shades) + 1]
+color_map[other_i] <- grey_shades[seq_len(sum(other_i)) %% length(grey_shades) + 1]
+
+# Final plot
+ggplot() +
+  geom_sf(data = world_cropped, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped, fill = "lightblue", color = NA) +
+  geom_sf(data = Habitat_GNS_colored, aes(fill = MSFD_BBHT), color = NA) +  # habitats go first
+  geom_sf(data = OWFNS, fill = NA, color = "black", alpha = 0.7) +
+  geom_sf(data = Sylt, fill = NA, color = "black", size = 5) +
+  geom_sf(data = Borkum, fill = NA, color = "black", size = 5) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = scebario1_plot,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  # 🟢 move these to the end so they appear on top
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = GNS, fill = NA, color = "black", size = 10) +
+  
+  scale_fill_manual(values = color_map) +
+  labs(fill = "Habitat Type") +
+  theme_minimal() +
+  theme(
+    legend.position = c(0.01, 0.01),
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.8), color = NA),
+    legend.text = element_text(size = 6),
+    legend.key.size = unit(0.5, "cm"),
+    legend.title = element_text(size = 8, face = "bold"),
+    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/habitat.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+##### habitat in OWF
+habitat_in_windfarm <- st_intersection(Habitat_GNS_colored, OWFNS)
+
+st_crs(OWFNS)
+
+# 7 distinct, colorblind-friendly hues
+base_colors <- brewer.pal(7, "Paired")
+color_map <- base_colors[c(4, 5, 1, 2, 3, 7, 6)]
+#color_map[1] <- "gold"  # ✅ Make the 3rd color yellow
+
+ggplot() +
+  geom_sf(data = world_cropped1, fill = "grey85", color = "black", size = 0.3) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA) +
+  
+  # Habitats
+  geom_sf(data = habitat_in_windfarm, aes(fill = MSFD_BBHT), color = NA) +
+  
+  # Overlays
+  geom_sf(data = OWFNS, fill = NA, color = "black", alpha = 0.7) +
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 1) +  
+  geom_sf(data = NM, fill = NA, color = "grey30", size = 0.8) +  
+  
+  # Highlighted sites
+  geom_sf(data = Sylt, fill = NA, color = "darkgreen", size = 1.5) +
+  geom_sf(data = Borkum, fill = NA, color = "darkgreen", size = 1.5) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 3) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 3) +
+  
+  # Windfarm labels
+  geom_text_repel(
+    data = scebario1_plot,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2.5, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  
+  scale_fill_manual(values = color_map, na.value = "transparent") +
+  labs(fill = "Habitat Type") +
+  
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),  # ✅ bottom-left inside plot area
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.7), color = NA),  # ✅ semi-transparent
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 8, face = "bold"),
+    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.4),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(
+    location = "tr",
+    which_north = "true",
+    height = unit(0.5, "cm"),
+    width = unit(0.5, "cm")
+  )
+
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/habitatOWF.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+#### majority habitat
+
+# 1. Ensure geometry is valid and calculate area
+habitatarea_in_windfarm <- habitat_in_windfarm %>%
+  mutate(area_m2 = st_area(.))
+
+
+# 2. Group by OWF and habitat type to sum area
+habitat_area_summary <- habitatarea_in_windfarm %>%
+  group_by(WindfarmId, MSFD_BBHT) %>%
+  summarise(total_area = sum(area_m2), .groups = "drop") %>%
+  mutate(
+    type = case_when(
+      grepl("rock", MSFD_BBHT, ignore.case = TRUE) ~ "rock",
+      grepl("coarse", MSFD_BBHT, ignore.case = TRUE) ~ "coarse",
+      grepl("sand", MSFD_BBHT, ignore.case = TRUE) ~ "sand",
+      grepl("mud", MSFD_BBHT, ignore.case = TRUE) ~ "mud",
+      grepl("mixed", MSFD_BBHT, ignore.case = TRUE) ~ "mixed",
+      TRUE ~ "other"
+    )
+  )
+
+
+# percentages
+habitat_area_summary_with_pct <- habitat_area_summary %>%
+  group_by(WindfarmId) %>%
+  mutate(
+    total_windfarm_area = sum(total_area),
+    perc_of_coarse_OWF = if_else(type == "coarse", 
+                                 as.numeric(total_area / total_windfarm_area * 100), 
+                                 NA_real_),
+    perc_of_sand_OWF = if_else(type == "sand", 
+                               as.numeric(total_area / total_windfarm_area * 100), 
+                               NA_real_)
+  ) %>%
+  ungroup()
+
+### for analysis
+habitat_area_summary_with_pct <- habitat_area_summary %>%
+  group_by(WindfarmId) %>%
+  mutate(
+    total_windfarm_area = sum(total_area),
+    perc_of_coarse_OWF = if_else(type == "coarse", 
+                                 as.numeric(total_area / total_windfarm_area * 100), 
+                                 NA_real_),
+    perc_of_sand_OWF = if_else(type == "sand", 
+                               as.numeric(total_area / total_windfarm_area * 100), 
+                               NA_real_),
+    perc_of_mud_OWF = if_else(type == "mud", 
+                               as.numeric(total_area / total_windfarm_area * 100), 
+                               NA_real_)
+  ) %>%
+  ungroup()
+
+
+
+
+total_pct <- habitat_area_summary %>%
+  summarise(
+    total_sand = sum(total_area[type == "sand"], na.rm = TRUE),
+    total_coarse = sum(total_area[type == "coarse"], na.rm = TRUE),
+    total_mud = sum(total_area[type == "mud"], na.rm = TRUE),
+    total_all  = sum(total_area, na.rm = TRUE),
+    perc_of_sand_OWF = (total_sand / total_all) * 100,
+    perc_of_coarse_OWF = (total_coarse / total_all) * 100,
+    perc_of_mud_OWF = (total_mud / total_all) * 100
+  )
+#%>%
+ # pull(perc_of_sand_OWF)  # to extract just the percentage value
+
+
+unique(Foundation_Type$Foundation)
+sum(Foundation_Type$Foundation == "Jacket (Piled)")
+
+# Summarize percentage values per WindfarmId
+habitat_scores <- habitat_area_summary_with_pct %>%
+  group_by(WindfarmId) %>%
+  summarise(
+    perc_of_coarse_OWF = sum(perc_of_coarse_OWF, na.rm = TRUE),
+    perc_of_sand_OWF = sum(perc_of_sand_OWF, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    weighted_habitat_score = perc_of_coarse_OWF * 1.0 + perc_of_sand_OWF * 0.5
+  )
+
+
+
+Habitat_Type <- habitat_scores %>%
+  st_drop_geometry() %>%
+  dplyr::select(WindfarmId, weighted_habitat_score)
+
+Habitat_Type <- Habitat_Type %>%
+  rename(WindfarmID = WindfarmId)
+
+
+Final_criteria_joined <- Habitat_Type %>%
+  left_join(Foundation_criteria, by = "WindfarmID")
+
+
+
+  
+
+Criteria_sorted <- Final_criteria_joined %>%
+  dplyr::select(2, 31, 32, 33, 36, 37)
+
+
+
+
+#########################
+# 2: AHP ANALYSIS ----------------------------------------------
+
+
+# Rename columns in species_criteria
+normalized_data <- Criteria_sorted %>%
+  rename(habitat_score = weighted_habitat_score,
+         Distance_Port = NorddeichDist, 
+         Distance_hotspot = distance_to_nearest_hotspot,
+         Age_OWF = Age, 
+         Developer_Experience = Experience,
+         Foundation_Type = FoundationType)
+
+#rearrange columns for match how expert data was collected
+normalized_data <- normalized_data[, c(4, 6, 5, 1, 2, 3)]
+
+
+### normalize data -------------
+# Normalize functions for "higher is better" and "lower is better"
+normalize <- function(x) {
+  return((x - min(x)) / (max(x) - min(x)))
+}
+
+normalize1 <- function(x) {
+  return(1 - (x - min(x)) / (max(x) - min(x)))
+}
+
+# Normalize the respective columns
+normalized_data$habitat_score <- normalize(as.numeric(normalized_data$habitat_score))
+normalized_data$Distance_Port <- normalize1(as.numeric(normalized_data$Distance_Port))
+normalized_data$Distance_hotspot <- normalize1(as.numeric(normalized_data$Distance_hotspot))
+normalized_data$Age_OWF <- normalize (as.numeric(normalized_data$Age_OWF))
+normalized_data$Developer_Experience <- normalize(as.numeric(normalized_data$Developer_Experience))
+normalized_data$Foundation_Type <- normalize(as.numeric(normalized_data$Foundation_Type))
+
+#normalized_data_raw <- normalized_data[, c(1:6)]
+normalized_data_raw <- as.data.frame(lapply(normalized_data, as.numeric))
+
+# Define a function to calculate weighted scores
+calculate_weighted_score <- function(row, weights) {
+  weighted_score <- sum(row * weights)  # Calculate weighted sum
+  return(weighted_score)
+}
+
+
+## Scenario 1: Equal weights -------------
+#### make new table for scenarios 1 -------------
+Scenario_one <- normalized_data_raw
+
+Equalweights_OWF <- data.frame(
+  criterion = c("habitat_score", "Distance_Port", "Distance_hotspot",
+                "Age_OWF", "Developer_Experience", "Foundation_Type"),
+  equalweights = rep(1 / 6, 6)  # Ensure equal weights sum to 1
+)
+
+# Ensure the weights are numeric
+Equalweights_OWF$equalweights <- as.numeric(Equalweights_OWF$equalweights)
+
+# Apply weighted score calculation
+Scenario_one$WeightedScore_Sc1 <- apply(Scenario_one, 1, calculate_weighted_score, 
+                                        weights = Equalweights_OWF$equalweights)
+
+# Round the weighted scores
+Scenario_one$WeightedScore_Sc1 <- round(Scenario_one$WeightedScore_Sc1, 3)
+
+# Rank based on weighted scores (higher scores rank higher)
+Scenario_one$Rank_Sc1 <- rank(-Scenario_one$WeightedScore_Sc1, ties.method = "first")
+
+write.csv(Scenario_one, file = "C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/Sc1.csv")
+
+summary(Scenario_one$WeightedScore_Sc1)
+
+
+
+## 2.2  Scenario 2. Using pairwise comparison -------------
+# CONDUCTING A PAIRWISE COMPARISON OF EXPERT RANKINGS
+
+# Define criteria names
+criteria <- c("Age_OWF", "Foundation_Type", "Developer_Experience", 
+              "habitat_score", "Distance_Port", "Distance_hotspot")
+
+Scenario_two <- normalized_data_raw
+# Suppose your data frame is called df
+#Scenario_two <- Scenario_two[, c(4, 6, 5, 1, 2, 3)]
+
+
+# Define function to create pairwise comparison matrices
+create_comparison_matrix <- function(values) {
+  matrix(values, nrow = 6, byrow = TRUE, dimnames = list(criteria, criteria))
+}
+
+# Define all expert comparison matrices
+comparison_matrices <- list(
+  expert1 = create_comparison_matrix(c(
+    1, 1/3, 1/4, 1/6, 1/5, 1/3,
+    3, 1,   1/4, 1/6, 1/5, 1/4,
+    4, 4,   1,   1/6, 1/5, 1/2,   
+    6, 6,   6,   1,   2,   4,    
+    5, 5,   5,   1/2, 1,   2,    
+    3, 4,   2,   1/4, 1/2, 1    
+  )),
+  
+  expert2 = create_comparison_matrix(c(
+    1,   2,   3, 1/8, 1/7, 1/8,
+    1/2, 1,   1, 1/8, 1/8, 1/7,
+    1/3, 1/3, 1, 1/9, 1/7, 1/6,
+    8,   8,   9, 1,   3,   5,   
+    7,   8,   7, 1/3, 1,   4,  
+    8,   7,   6, 1/5, 1/4, 1   
+  )),
+  
+  expert3 = create_comparison_matrix(c(
+    1,   2,   1/3, 1/7, 1/6, 1/4,  
+    1/2, 1,   3,   1/7, 1/8, 1/4,
+    1/3, 1/3, 1,   1/7, 1/7, 1/4,   
+    7,   7,   7,   1,   4,   6,   
+    6,   8,   7,   1/4, 1,   4,    
+    4,   4,   4,   1/6, 1/4, 1   
+  )),
+  
+  expert4 = create_comparison_matrix(c(
+    1,   2,   1/4, 1/6, 1/3, 1/2,
+    1/2, 1,   1/4, 1/6, 1/3, 1/2,
+    4,   4,   1,   1/3, 2,   4,   
+    6,   6,   3,   1,   2,   2,    
+    3,   3,   1/2, 1/2, 1,   4,   
+    2,   2,   1/4, 1/2, 1/4, 1   
+  )),
+  
+  expert5 = create_comparison_matrix(c(
+    1,   1/4, 8,   3,   3,   3,
+    4,   1,   8,   3,   2,   8,
+    1/8, 1/8, 1,   1/4, 1/6, 1/3,
+    1/3, 1/3, 4,   1,   1,   1,
+    1/3, 1/2, 6,   1,   1,   7,
+    1/3, 1/8, 3,   1,   1/7, 1
+  )),
+  
+  expert6 = create_comparison_matrix(c(
+    1, 1/6, 6, 1/8, 1/9, 1/7,
+    6, 1, 6, 1/5, 1/8, 1/9,
+    1/6, 1/6, 1, 1/9, 1/9, 1/9,
+    8, 5, 9, 1, 1/2, 1/2,
+    9, 8, 9, 1, 1/2, 1/2,
+    7, 9, 9, 2, 1/3, 1
+  )),
+  
+  expert7 = create_comparison_matrix(c(
+    1, 1/2, 1/6, 1/7, 1/5, 1/7,
+    2, 1, 1/4, 1/3, 1/3, 1/3,
+    6, 6, 1, 1/2, 1, 2,
+    7, 3, 2, 1, 3, 6,
+    5, 3, 1, 1/3, 1, 2,
+    7, 3, 1/2, 1/6, 1/2, 1
+  ))
+)
+
+# Normalize the matrix function
+normalize_matrix <- function(matrix) {
+  column_sums <- colSums(matrix)
+  sweep(matrix, 2, column_sums, FUN = "/")
+}
+
+# Calculate priority vector function
+priority_vector <- function(normalized_matrix) {
+  rowMeans(normalized_matrix)
+}
+
+# Process each expert's comparison matrix
+priority_vectors <- lapply(comparison_matrices, function(matrix) {
+  normalized <- normalize_matrix(matrix)
+  priority_vector(normalized)
+})
+
+# Convert list of priority vectors to a data frame
+priority_vectors_df <- as.data.frame(do.call(cbind, priority_vectors))
+priority_vectors_df <- round(priority_vectors_df, 3)
+
+# Calculate the final priority vector by averaging all expert weights
+final_priority_vector <- rowMeans(priority_vectors_df)
+final_priority_vector <- round(final_priority_vector, 3)
+final_priority_vector <- as.numeric(final_priority_vector)
+as.data.table(final_priority_vector)
+
+
+# Ensure the weighted scores are correctly assigned to Scenario_two
+Scenario_two$WeightedScore_Sc2 <- apply(Scenario_two, 1, calculate_weighted_score, weights = final_priority_vector)
+
+
+
+# Round the weighted scores to three decimal places
+Scenario_two$WeightedScore_Sc2 <- round(Scenario_two$WeightedScore_Sc2, 3)
+
+# Rank based on weighted scores (higher scores rank higher)
+Scenario_two$Rank_Sc2 <- rank(-Scenario_two$WeightedScore_Sc2, ties.method = "first")
+
+# Verify the range of WeightedScore_Sc2 in Scenario_two, not normalized_data
+summary(Scenario_two$WeightedScore_Sc2)
+
+write.csv(Scenario_two, file = "C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/Sc2.csv")
+
+
+#######################################
+weighted_contributions <- sweep(normalized_data_raw[, names(weights)], 2, weights, FUN = "*")
+
+
+####load to continue skip steps above -----
+Scenario_two <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/Sc2.csv")
+Scenario_one <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/Sc1.csv")
+
+
+#### plot of both scenarios ---------
+OWFNS_geometry <- OWFNS %>% dplyr::select(Name, geometry, WindfarmId)  # Keep only Name & geometry
+OWFNS_geometry <- OWFNS_geometry[OWFNS_geometry$WindfarmId != "DE77", ]
+scebario1_plot <- cbind(Scenario_one, OWFNS_geometry)
+scebario1_plot <- st_as_sf(scebario1_plot)
+
+scebario2_plot <- cbind(Scenario_two, OWFNS_geometry)
+scebario2_plot <- st_as_sf(scebario2_plot)
+
+#st_write(scebario1_plot, "C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/From R/excel outputs/scebario1_plot.csv")
+st_write(scebario2_plot, "C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/From R/excel outputs/scebario2_plot.csv")
+
+
+
+
+library(ggplot2)
+library(ggrepel)
+library(sf)
+library(viridis)
+
+Equal <- ggplot() +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +  
+  geom_sf(
+    data = scebario1_plot %>% 
+      mutate(FillColor = ifelse(WeightedScore_Sc1 >= 0.565 & WeightedScore_Sc1 <= 0.833, WeightedScore_Sc1, NA)), 
+    aes(fill = FillColor), color = "black"
+  ) +  
+  scale_fill_viridis_c(option = "E", direction = 1, limits = c(0.565, 0.833), na.value = NA) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +  
+  geom_sf(data = world_cropped1, fill = "grey70", color = NA, size = 0.5) +
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", alpha = 0.5) +  # EEZ layer
+  labs(fill = "Weight") +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +  
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +  
+  # Labels for Sylt and Borkum
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), 
+               color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), 
+               color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = scebario1_plot, 
+    aes(geometry = geometry, label = WindfarmId),  # Label wind farms
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = c(0.01, 0.01),   # bottom-left inside plot area
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA), # remove border
+    legend.text = element_text(size = 8),
+    legend.key.size = unit(0.5, "cm"),  
+    legend.key.height = unit(0.5, "cm"),  
+    legend.key.width = unit(0.5, "cm"),
+    legend.title = element_text(size = 8, face = "bold"),
+    plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
+    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),  
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +  
+  annotation_north_arrow(location = "tr", which_north = "true", 
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/equal.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+
+Expert <- ggplot() +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA,  alpha = 2) +  
+  geom_sf(data = scebario2_plot %>% 
+            mutate(FillColor = ifelse(WeightedScore_Sc2 >= 0.626 & WeightedScore_Sc2 <= 0.840, WeightedScore_Sc2, NA)), 
+          aes(fill = FillColor), color = "black") +  
+  scale_fill_viridis_c(option = "E", direction = 1, limits = c(0.626, 0.840), na.value = NA) +
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +  
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +  
+  geom_sf(data = world_cropped1, fill = "grey70", color = "NA", size = 0.5) +
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", alpha = 0.5) +  # EEZ layer
+  labs(fill = "Weight") +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +  
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +  
+  # Labels for Sylt and Borkum
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), 
+               color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), 
+               color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = scebario1_plot, 
+    aes(geometry = geometry, label = WindfarmId),  # Label wind farms
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = c(0.01, 0.01),   # bottom-left inside plot area
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA), # remove border
+    legend.text = element_text(size = 8),
+    legend.key.size = unit(0.5, "cm"),  
+    legend.key.height = unit(0.5, "cm"),  
+    legend.key.width = unit(0.5, "cm"),
+    legend.title = element_text(size = 8, face = "bold"),
+    plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
+    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),  
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +  
+  annotation_north_arrow(location = "tr", which_north = "true", 
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/Expert.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+# criteria_weight <- (Equal + Expert) +
+#   theme(
+#     plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
+#     text = element_text(family = "Arial")  # Specify font family here
+#   )
+# 
+# ggsave("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/weights1.png", 
+#        plot = last_plot(), dpi = 300, width = 10, height = 8, units = "in", bg = "white")
+
+
+
+
+
+#################################### dumbbell plot#############################
+# Dumbbell plot with color coding based on ratio
+
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+# Define colors
+soft_blue <- "#5A9BD5"
+soft_red <- "#D76C6C"
+
+
+
+# Prepare data
+library(dplyr)
+
+data <- data.frame(
+  Windfarm = c("Alpha Ventus (DE01)", "DanTysk (DE02)", "Borkum Riffgrund 1 (DE04)", 
+               "Amrumbank West (DE05)", "Nordsee Ost (DE06)", "Meerwind Sud/Ost (DE07)", 
+               "Butendiek (DE08)", "Global Tech I(DE09)", "Trianel Windpark Borkum II (DE0K)",
+               "Hohe See (DE11)", "Sandbank (DE12)", "Gode Wind 1 and 2 (DE13)",
+               "Nordergrunde (DE20)", "Riffgat (DE21)", "BARD Offshore 1 (DE23)",
+               "Deutsche Bucht (DE24)", "Merkur (DE26)", "Trianel Windpark Borkum I (DE27)",
+               "Nordsee One (DE28)", "Borkum Riffgrund 2 (DE30)", "Kaskasi (DE33)",
+               "Veja Mate (DE36)", "Albatros (DE38)"),
+  Equalweights = c(0.516, 0.650, 0.622, 0.633, 0.490, 0.694, 0.530, 0.442, 0.537, 0.456, 0.580, 0.833, 0.635, 0.642, 0.312, 0.418, 0.565, 0.515, 0.715, 0.751, 0.615, 0.400, 0.444),
+  Expertweights = c(0.609, 0.626, 0.691, 0.669, 0.590, 0.739, 0.585, 0.512, 0.636, 0.498, 0.557, 0.840, 0.702, 0.735, 0.242, 0.490, 0.658, 0.608, 0.765, 0.773, 0.665, 0.397, 0.515),
+  Rank1 = c(15, 5, 9, 8, 17, 4, 14, 20, 13, 18, 11, 1, 7, 6, 23, 21, 12, 16, 3, 2, 10, 22, 19),
+  Rank2 = c(13, 12, 7, 8, 15, 4, 16, 19, 11, 20, 17, 1, 6, 5, 23, 21, 10, 14, 3, 2, 9, 22, 18)
+) %>%
+  mutate(Direction = ifelse(Rank1 == Rank2, "-", ifelse(Rank2 > Rank1, "↓", "↑")))
+
+
+# Reshape for points
+data_long <- data %>%
+  dplyr::select(Windfarm, Equalweights, Expertweights) %>%
+  pivot_longer(cols = c(Equalweights, Expertweights),
+               names_to = "Scenario", values_to = "Weight") %>%
+  mutate(Scenario = recode(Scenario,
+                           Equalweights = "Equal-weighted scenario",
+                           Expertweights = "Expert-weighted scenario"))
+
+# Max weight for arrow placement
+max_weight <- max(c(data$Equalweights, data$Expertweights))
+
+# Plot
+# Create a data frame for the median lines
+median_lines <- data.frame(
+  xintercept = c(0.564, 0.626),
+  Scenario = c("Equal-weighted median", "Expert-weighted median")
+)
+
+ggplot() +
+  geom_segment(data = data,
+               aes(x = Equalweights, xend = Expertweights,
+                   y = Windfarm, yend = Windfarm),
+               color = "darkgray", linewidth = 1.5) +
+  geom_point(data = data_long,
+             aes(x = Weight, y = Windfarm, color = Scenario),
+             size = 4) +
+  geom_text(data = data,
+            aes(x = max_weight + 0.05, y = Windfarm, label = Direction),
+            size = 6, color = "black", vjust = 0.5) +
+  
+  # Vertical median lines with legend
+  geom_vline(data = median_lines,
+             aes(xintercept = xintercept, color = Scenario),
+             linetype = "dashed", linewidth = 1) +
+  
+  scale_color_manual(
+    values = c(
+      "Equal-weighted scenario" = soft_blue,
+      "Expert-weighted scenario" = soft_red,
+      "Equal-weighted median" = soft_blue,
+      "Expert-weighted median" = soft_red
+    )
+  ) +
+  theme_minimal() +
+  labs(
+    x = "Weight",
+    y = "Windfarm",
+    caption = "Arrows represent a change in OWF suitability due to change in weight between scenarios.\nDashed lines show scenario medians."
+  ) +
+  theme(
+    axis.title.x = element_text(size = 16),
+    axis.title.y = element_text(size = 16),
+    axis.text.x = element_text(size = 14),
+    axis.text.y = element_text(size = 14),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 13),
+    legend.position = "bottom",
+    plot.caption = element_text(hjust = 1, size = 12, face = "italic", margin = margin(t = 10))
+  ) +
+  xlim(NA, max_weight + 0.1)
+
+
+
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/DUmbell.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+### plot the maps of all criteria##########
+
+
+install.packages("ggnewscale")
+
+library(ggnewscale)
+
+Distance_hotspot <- ggplot() +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
+  
+  # 1️⃣ Continuous fill: distance
+  geom_sf(data = Distances, aes(fill = distance_to_nearest_hotspot), color = NA) +
+  scale_fill_viridis_c(option = "plasma", direction = 1, name = "Distance (km)") +
+  
+  new_scale_fill() +  # 👈 resets fill mapping
+  
+  # 2️⃣ Discrete fill: landings category (no legend)
+  geom_sf(
+    data = pot_activity_summary,
+    aes(fill = landings_category),
+    color = NA,
+    show.legend = FALSE   # 👈 hides the landings legend
+  ) +
+  scale_fill_manual(
+    values = gray.colors(
+      n = length(unique(pot_activity_summary$landings_category)),
+      start = 0.9, end = 0.1, gamma = 1
+    ),
+    na.translate = FALSE
+  ) +
+  
+  # Other map layers
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = scebario1_plot,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  
+  # Theme
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 7, face = "bold"),
+    legend.key.width = unit(0.5, "cm"),
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/hotspot.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+
+
+
+
+
+Llibrary(dplyr)
+
+selected_harbours <- harbor_sf %>%
+  filter(harbour %in% c(
+    "NORDDEICH", "ACCUMERSIEL", "HUSUM", "CUXHAVEN", "HELGOLAND",
+    "BUESUM", "GREETSIEL", "FEDDERWARDERSIEL", "SCHLUETTSIEL",
+    "HOOKSIEL", "EEMSHAVEN", "HOERNUM-SYLT", "NORDERNEY"
+  ))
+
+
+library(dplyr)
+
+selected_harbours <- selected_harbours %>%
+  mutate(count = c(216, 47, 39, 25, 15, 13, 9, 4, 4, 3, 1, 1, 1))
+
+
+
+Distance_harbour <- ggplot() +
+  # Background layers
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
+  
+  # Continuous fill: distance to Norddeich
+  geom_sf(data = Distances, aes(fill = NorddeichDist), color = NA) +
+  scale_fill_viridis_c(option = "plasma", direction = 1, name = "Distance (km)") +
+  
+  new_scale_fill() +  # reset fill mapping
+  
+  # Harbour usage points (discrete fill for size)
+  geom_sf(
+    data = selected_harbours,
+    aes(size = count),
+    color = "black",
+    fill = "red",
+    shape = 21,
+    alpha = 0.7,
+    show.legend = TRUE
+  ) +
+  scale_size_continuous(
+    name = "Harbour usage (n_trips)",
+    guide = guide_legend(
+      override.aes = list(fill = "red"),
+      nrow = 1,        # horizontal legend
+      byrow = TRUE
+    )
+  ) +
+  
+  # Other map layers
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = scebario1_plot,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  
+  # Theme
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),   # bottom-left for continuous fill
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 7, face = "bold"),
+    legend.spacing.x = unit(0.5, "cm"),   # space between multiple legends
+    legend.box.spacing = unit(0.8, "cm"), # extra space between legends
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/harbour.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+
+
+
+
+
+
+foundation <- ggplot() +
+  # Background layers
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 0.8) +
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  
+  # OWF foundation points (very small on map)
+  geom_sf(
+    data = OWFfoundation,
+    aes(color = Foundation),
+    shape = 16,
+    size = 0.1,      # tiny points on the map
+    show.legend = TRUE
+  ) +
+  
+  # Other features
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = OWFNS, fill = NA, color = "black", alpha = 0.7) +
+  
+  # Sylt and Borkum
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  
+  # Windfarm labels
+  geom_text_repel(
+    data = scebario1_plot,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2,
+    color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  
+  # Use the original colors (as before) and make legend icons bigger
+  scale_color_manual(
+    values = color_map,                      # your previous color mapping
+    guide = guide_legend(override.aes = list(size = 4))  # bigger legend symbols
+  ) +
+  
+  # Theme
+  theme_minimal() +
+  theme(
+    legend.position = c(0.01, 0.01),
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 8),
+    legend.title = element_text(size = 8, face = "bold"),
+    plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
+    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(
+    location = "tr",
+    which_north = "true",
+    height = unit(0.5, "cm"),
+    width = unit(0.5, "cm")
+  )
+
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/foundation.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+
+
+
+
+
+
+
+
+Age <- ggplot() +
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +  
+  geom_sf(data = Age_criteria, aes(fill = Age), color = NA) +  
+  scale_fill_viridis_c(option = "F", direction = -1) +
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = scebario1_plot,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),   # bottom-left for continuous fill
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 7, face = "bold"),
+    legend.spacing.x = unit(0.5, "cm"),   # space between multiple legends
+    legend.box.spacing = unit(0.8, "cm"), # extra space between legends
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/Age.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+
+
+
+
+
+Experience <- ggplot() +
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +  
+  geom_sf(data = Developer_criteria, aes(fill = Experience), color = NA) +  
+  scale_fill_viridis_d(
+    option = "E", 
+    direction = 1,
+    labels = c("0" = "None", "1" = "Passive fisheries", "2" = "Active fisheries")) +
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = scebario1_plot,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),   # bottom-left for continuous fill
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 7, face = "bold"),
+    legend.spacing.x = unit(0.5, "cm"),   # space between multiple legends
+    legend.box.spacing = unit(0.8, "cm"), # extra space between legends
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/Experience.png", 
+       plot = last_plot(), dpi = 1000, bg = "white")
+
+
+
+
+
+
+
+
+
+###########################################END###################################################
+
+
+
