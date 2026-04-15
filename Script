@@ -1,79 +1,582 @@
+#A...START OF ALL EXPERT STUFF####################
+# ==============================================================
+#  BACKBONE PACKAGES — used throughout the entire script
+# ==============================================================
+library(dplyr)
+library(sf)
+library(ggplot2)
 
-load("all_data.Rdata")
+
+# ==============================================================
+#  AHP CONSISTENCY CHECK — 8 EXPERTS
+#  Packages: none (base R only)
+#  Method: True principal eigenvalue via eigen()
+#  RI = 1.24 (Saaty, n = 6)  |  Threshold: CR < 0.10
+# ==============================================================
+
+# ── 0. Matrix builder ────────────────────────────────────────── ####
+create_comparison_matrix <- function(values) {
+  mat <- matrix(values, nrow = 6, byrow = TRUE)
+  mat[lower.tri(mat)] <- 1 / t(mat)[lower.tri(mat)]
+  diag(mat) <- 1
+  rownames(mat) <- colnames(mat) <- c("Age_OWF", "Foundation_Type",
+                                      "Developer_Experience",
+                                      "Species_Prevalence",
+                                      "Distance_Port",
+                                      "Distance_Hotspot")
+  mat
+}
+
+# ── 1. Criteria ──────────────────────────────────────────────── ####
+criteria <- c("Age_OWF", "Foundation_Type", "Developer_Experience",
+              "Species_Prevalence", "Distance_Port", "Distance_Hotspot")
+
+short_labels <- c("Age", "Found.", "DevExp", "Species", "Port", "Hotspot")
+
+# ── 2. Expert comparison matrices ───────────────────────────── ####
+comparison_matrices <- list(
+  
+  expert1 = create_comparison_matrix(c(
+    1,   1/3, 1/4, 1/6, 1/5, 1/3,
+    3,   1,   1/4, 1/6, 1/5, 1/4,
+    4,   4,   1,   1/6, 1/5, 1/2,
+    6,   6,   6,   1,   2,   4,
+    5,   5,   5,   1/2, 1,   2,
+    3,   4,   2,   1/4, 1/2, 1
+  )),
+  
+  expert2 = create_comparison_matrix(c(
+    1,   2,   3,   1/8, 1/7, 1/8,
+    1/2, 1,   1,   1/8, 1/8, 1/7,
+    1/3, 1,   1,   1/9, 1/7, 1/6,
+    8,   8,   9,   1,   3,   5,
+    7,   8,   7,   1/3, 1,   4,
+    8,   7,   6,   1/5, 1/4, 1
+  )),
+  
+  expert3 = create_comparison_matrix(c(
+    1,   2,   3,   1/7, 1/6, 1/4,
+    1/2, 1,   1/3, 1/7, 1/8, 1/4,
+    1/3, 3,   1,   1/7, 1/7, 1/4,
+    7,   7,   7,   1,   4,   6,
+    6,   8,   7,   1/4, 1,   4,
+    4,   4,   4,   1/6, 1/4, 1
+  )),
+  
+  expert4 = create_comparison_matrix(c(
+    1,   2,   1/4, 1/6, 1/3, 1/2,
+    1/2, 1,   1/4, 1/6, 1/3, 1/2,
+    4,   4,   1,   1/3, 2,   4,
+    6,   6,   3,   1,   2,   2,
+    3,   3,   1/2, 1/2, 1,   4,
+    2,   2,   1/4, 1/2, 1/4, 1
+  )),
+  
+  expert5 = create_comparison_matrix(c(
+    1,   1/4, 8,   3,   3,   3,
+    4,   1,   8,   3,   2,   8,
+    1/8, 1/8, 1,   1/4, 1/6, 1/3,
+    1/3, 1/3, 4,   1,   1,   1,
+    1/3, 1/2, 6,   1,   1,   7,
+    1/3, 1/8, 3,   1,   1/7, 1
+  )),
+  
+  expert6 = create_comparison_matrix(c(
+    1,   1/6, 6,   1/8, 1/9, 1/7,
+    6,   1,   6,   1/5, 1/8, 1/9,
+    1/6, 1/6, 1,   1/9, 1/9, 1/9,
+    8,   5,   9,   1,   1/2, 1/2,
+    9,   8,   9,   2,   1,   3,
+    7,   9,   9,   2,   1/3, 1
+  )),
+  
+  expert7 = create_comparison_matrix(c(
+    1,   1/2, 1/6, 1/7, 1/5, 1/7,
+    2,   1,   1/4, 1/3, 1/3, 1/3,
+    6,   4,   1,   1/2, 1,   2,
+    7,   3,   2,   1,   3,   6,
+    5,   3,   1,   1/3, 1,   2,
+    7,   3,   1/2, 1/6, 1/2, 1
+  )),
+  
+  expert8 = create_comparison_matrix(c(
+    1,   1,   1,   1/9, 1/7, 1/7,
+    1,   1,   1,   1/8, 1/8, 1/7,
+    1,   1,   1,   1/7, 1/6, 1/6,
+    9,   8,   7,   1,   7,   8,
+    7,   8,   6,   1/7, 1,   4,
+    7,   7,   6,   1/8, 1/4, 1
+  ))
+)
 
 
-require(tidyr)
-require(purrr)
-require(data.table)
-require(dataframeexplorer)
-require(dplyr)
-require(sp)
-require(sf)
-library(raster)
-library(PROJ)
-require(arcgisbinding)
-require(ggplot2)
+# ── 3. Consistency check (true principal eigenvalue) ────────── ####
+compute_ahp <- function(mat) {
+  n          <- nrow(mat)
+  eig        <- eigen(mat)
+  lambda_max <- Re(eig$values[1])
+  weights    <- Re(eig$vectors[, 1])
+  weights    <- weights / sum(weights)
+  CI         <- (lambda_max - n) / (n - 1)
+  RI         <- 1.24
+  CR         <- CI / RI
+  list(weights    = weights,
+       lambda_max = lambda_max,
+       CI         = CI,
+       RI         = RI,
+       CR         = CR,
+       consistent = CR < 0.10)
+}
+
+# ── 4. Cell formatter (Saaty fractions) ─────────────────────── ####
+fmt_cell <- function(v) {
+  if (abs(v - 1) < 1e-9) return("1")
+  if (v > 1)              return(as.character(round(v)))
+  paste0("1/", round(1 / v))
+}
+
+# ── 5. Print matrix + results ───────────────────────────────── ####
+print_expert <- function(mat, name, res) {
+  n   <- nrow(mat)
+  lbl <- short_labels
+  cat(sprintf("\n%s\n", strrep("=", 68)))
+  cat(sprintf("  %s\n", toupper(name)))
+  cat(sprintf("%s\n", strrep("=", 68)))
+  cat(sprintf("  %-12s", ""))
+  for (j in seq_len(n)) cat(sprintf("%10s", lbl[j]))
+  cat(sprintf("  %10s\n", "Weight"))
+  cat(sprintf("  %s\n", strrep("-", 68)))
+  for (i in seq_len(n)) {
+    cat(sprintf("  %-12s", lbl[i]))
+    for (j in seq_len(n)) cat(sprintf("%10s", fmt_cell(mat[i, j])))
+    cat(sprintf("  %10.4f\n", res$weights[i]))
+  }
+  cat(sprintf("  %s\n", strrep("-", 68)))
+  status <- if (res$consistent) "PASS  \u2713" else "FAIL  \u2717"
+  cat(sprintf("  lambda_max = %7.4f     CI = %7.4f     CR = %7.4f     %s\n",
+              res$lambda_max, res$CI, res$CR, status))
+}
+
+# ── 6. Run all experts ───────────────────────────────────────── ####
+all_results <- setNames(
+  lapply(comparison_matrices, compute_ahp),
+  names(comparison_matrices)
+)
+
+for (nm in names(comparison_matrices)) {
+  print_expert(comparison_matrices[[nm]], nm, all_results[[nm]])
+}
+
+# ── 7. Summary table ─────────────────────────────────────────── ####
+cat(sprintf("\n\n%s\n", strrep("=", 68)))
+cat("  SUMMARY — ALL EXPERTS\n")
+cat(sprintf("%s\n", strrep("=", 68)))
+cat(sprintf("  %-14s  %10s  %10s  %10s  %s\n",
+            "Expert", "lambda_max", "CI", "CR", "Status"))
+cat(sprintf("  %s\n", strrep("-", 60)))
+
+for (nm in names(all_results)) {
+  r      <- all_results[[nm]]
+  status <- if (r$consistent) "PASS  \u2713" else "FAIL  \u2717"
+  cat(sprintf("  %-14s  %10.4f  %10.4f  %10.4f  %s\n",
+              nm, r$lambda_max, r$CI, r$CR, status))
+}
+
+n_pass <- sum(sapply(all_results, `[[`, "consistent"))
+cat(sprintf("\n  %d / %d experts pass the CR < 0.10 threshold\n",
+            n_pass, length(all_results)))
+cat(sprintf("%s\n", strrep("=", 68)))
+
+# ── Save summary table to Resubmission folder ───────────────── ####
+out_dir <- "C:/Users/Bonsu/Desktop/Resubmission"
+
+# Build as data frame
+summary_df <- do.call(rbind, lapply(names(all_results), function(nm) {
+  r <- all_results[[nm]]
+  data.frame(
+    Expert     = nm,
+    lambda_max = round(r$lambda_max, 4),
+    CI         = round(r$CI,         4),
+    CR         = round(r$CR,         4),
+    Status     = if (r$consistent) "PASS" else "FAIL",
+    stringsAsFactors = FALSE
+  )
+}))
+
+# Save as .txt (mirrors your console output exactly)
+txt_path <- file.path(out_dir, "AHP_summary.txt")
+sink(txt_path)
+cat(sprintf("\n\n%s\n", strrep("=", 68)))
+cat("  SUMMARY — ALL EXPERTS\n")
+cat(sprintf("%s\n", strrep("=", 68)))
+cat(sprintf("  %-14s  %10s  %10s  %10s  %s\n", "Expert", "lambda_max", "CI", "CR", "Status"))
+cat(sprintf("  %s\n", strrep("-", 60)))
+for (nm in names(all_results)) {
+  r      <- all_results[[nm]]
+  status <- if (r$consistent) "PASS  \u2713" else "FAIL  \u2717"
+  cat(sprintf("  %-14s  %10.4f  %10.4f  %10.4f  %s\n", nm, r$lambda_max, r$CI, r$CR, status))
+}
+n_pass <- sum(sapply(all_results, `[[`, "consistent"))
+cat(sprintf("\n  %d / %d experts pass the CR < 0.10 threshold\n", n_pass, length(all_results)))
+cat(sprintf("%s\n", strrep("=", 68)))
+sink()  # stop redirecting output
+
+# Save as .xlsx
+library(openxlsx)
+wb         <- createWorkbook()
+sheet_name <- "AHP Summary"
+addWorksheet(wb, sheet_name)
+
+hdr_style  <- createStyle(fontColour = "#FFFFFF", fgFill = "#2c3e50",
+                          halign = "CENTER", textDecoration = "Bold")
+pass_style <- createStyle(fgFill = "#d5f5e3")  # green for PASS
+fail_style <- createStyle(fgFill = "#fadbd8")  # red for FAIL
+
+writeData(wb, sheet_name, summary_df, startRow = 1, startCol = 1,
+          headerStyle = hdr_style)
+
+for (i in seq_len(nrow(summary_df))) {
+  style <- if (summary_df$Status[i] == "PASS") pass_style else fail_style
+  addStyle(wb, sheet_name, style = style, rows = i + 1, cols = 1:5, stack = TRUE)
+}
+
+setColWidths(wb, sheet_name, cols = 1:5, widths = "auto")
+
+xlsx_path <- file.path(out_dir, "AHP_summary.xlsx")
+saveWorkbook(wb, xlsx_path, overwrite = TRUE)
+
+cat(sprintf("Saved:\n  %s\n  %s\n", txt_path, xlsx_path))
+
+
+
+# ==============================================================
+#B...  AHP GROUP AGGREGATION — AIJ (Aggregation of Individual Judgements) --------
+#
+#  Run this AFTER the AHP consistency script — it depends on:
+#    comparison_matrices, all_results, compute_ahp(),
+#    fmt_cell(), criteria, short_labels, out_dir
+#
+#  Method: Forman & Peniwati (1998)
+#    Geometric mean of all 8 expert matrices → single eigenvector
+# ==============================================================
+
+library(dplyr)
+library(openxlsx)
+
+# ── STEP 1: AIJ — geometric mean of pairwise matrices ───────── ####
+n_criteria <- length(criteria)        # 6
+n_experts  <- length(comparison_matrices)   # 8
+
+aggregated_matrix <- matrix(0, nrow = n_criteria, ncol = n_criteria)
+
+for (i in seq_len(n_criteria)) {
+  for (j in seq_len(n_criteria)) {
+    cell_values <- sapply(comparison_matrices, function(mat) mat[i, j])
+    aggregated_matrix[i, j] <- exp(mean(log(cell_values)))
+  }
+}
+
+rownames(aggregated_matrix) <- criteria
+colnames(aggregated_matrix) <- criteria
+
+# ── STEP 2: Compute eigenvector of aggregated matrix ────────── ####
+agg_result <- compute_ahp(aggregated_matrix)
+
+# ── STEP 3: Print aggregated matrix + weights ───────────────── ####
+cat(sprintf("\n%s\n", strrep("=", 68)))
+cat(sprintf("  AGGREGATED MATRIX (Geometric Mean — AIJ, n=%d experts)\n",
+            n_experts))
+cat(sprintf("%s\n", strrep("=", 68)))
+cat(sprintf("  %-12s", ""))
+for (j in seq_len(n_criteria)) cat(sprintf("%10s", short_labels[j]))
+cat(sprintf("  %10s\n", "Weight"))
+cat(sprintf("  %s\n", strrep("-", 68)))
+
+for (i in seq_len(n_criteria)) {
+  cat(sprintf("  %-12s", short_labels[i]))
+  for (j in seq_len(n_criteria)) {
+    cat(sprintf("%10s", fmt_cell(aggregated_matrix[i, j])))
+  }
+  cat(sprintf("  %10.4f\n", agg_result$weights[i]))
+}
+
+cat(sprintf("  %s\n", strrep("-", 68)))
+status <- if (agg_result$CR < 0.10) "PASS  \u2713" else "FAIL  \u2717"
+cat(sprintf("  lambda_max = %7.4f     CI = %7.4f     CR = %7.4f     %s\n",
+            agg_result$lambda_max, agg_result$CI, agg_result$CR, status))
+
+# ── STEP 4: Final ranked criteria weights ───────────────────── ####
+final_weights <- data.frame(
+  Criterion = criteria,
+  Weight    = round(agg_result$weights, 4),
+  Rank      = rank(-agg_result$weights, ties.method = "min"),
+  stringsAsFactors = FALSE
+)
+final_weights <- final_weights[order(final_weights$Rank), ]
+
+cat(sprintf("\n%s\n", strrep("=", 68)))
+cat("  FINAL CRITERIA WEIGHTS — Group AHP (AIJ, n=8)\n")
+cat(sprintf("%s\n", strrep("=", 68)))
+cat(sprintf("  %-28s  %8s  %5s\n", "Criterion", "Weight", "Rank"))
+cat(sprintf("  %s\n", strrep("-", 46)))
+
+for (i in seq_len(nrow(final_weights))) {
+  r   <- final_weights[i, ]
+  bar <- strrep("\u2588", round(r$Weight * 50))
+  cat(sprintf("  %-28s  %8.4f  %5d  %s\n",
+              r$Criterion, r$Weight, r$Rank, bar))
+}
+cat(sprintf("\n  Sum of weights: %.6f\n", sum(final_weights$Weight)))
+
+# ── STEP 5: Individual vs group weight comparison ───────────── ####
+cat(sprintf("\n%s\n", strrep("=", 68)))
+cat("  INDIVIDUAL vs GROUP WEIGHTS\n")
+cat(sprintf("%s\n", strrep("=", 68)))
+
+cat(sprintf("  %-24s", "Criterion"))
+for (nm in names(all_results)) cat(sprintf("  %7s", nm))
+cat(sprintf("  %7s\n", "GROUP"))
+cat(sprintf("  %s\n", strrep("-", 24 + 8 * (n_experts + 1))))
+
+for (i in seq_len(n_criteria)) {
+  cat(sprintf("  %-24s", criteria[i]))
+  for (nm in names(all_results)) {
+    cat(sprintf("  %7.4f", all_results[[nm]]$weights[i]))
+  }
+  cat(sprintf("  %7.4f\n", agg_result$weights[i]))
+}
+
+# ── STEP 6: Save to Excel (3 sheets) ────────────────────────── ####
+wb        <- createWorkbook()
+hdr_style <- createStyle(fontColour     = "#FFFFFF",
+                         fgFill         = "#2c3e50",
+                         halign         = "CENTER",
+                         textDecoration = "Bold")
+top_style <- createStyle(fgFill = "#d5f5e3")
+mid_style <- createStyle(fgFill = "#fef9e7")
+low_style <- createStyle(fgFill = "#fadbd8")
+
+# Sheet 1 — Final weights
+addWorksheet(wb, "Final Weights")
+writeData(wb, "Final Weights", final_weights, headerStyle = hdr_style)
+for (i in seq_len(nrow(final_weights))) {
+  sty <- if (final_weights$Rank[i] <= 2) top_style else
+    if (final_weights$Rank[i] >= 5) low_style else mid_style
+  addStyle(wb, "Final Weights", sty,
+           rows = i + 1, cols = 1:3, stack = TRUE)
+}
+setColWidths(wb, "Final Weights", cols = 1:3, widths = "auto")
+
+# Sheet 2 — Individual vs group
+weight_matrix <- do.call(cbind,
+                         lapply(all_results, function(r) round(r$weights, 4)))
+weight_df <- cbind(
+  data.frame(Criterion = criteria),
+  as.data.frame(weight_matrix),
+  data.frame(GROUP = round(agg_result$weights, 4))
+)
+addWorksheet(wb, "Individual vs Group")
+writeData(wb, "Individual vs Group", weight_df, headerStyle = hdr_style)
+setColWidths(wb, "Individual vs Group",
+             cols = 1:ncol(weight_df), widths = "auto")
+
+# Sheet 3 — Aggregated matrix
+agg_df <- cbind(
+  data.frame(Criterion = criteria),
+  as.data.frame(round(aggregated_matrix, 4))
+)
+addWorksheet(wb, "Aggregated Matrix")
+writeData(wb, "Aggregated Matrix", agg_df, headerStyle = hdr_style)
+setColWidths(wb, "Aggregated Matrix",
+             cols = 1:ncol(agg_df), widths = "auto")
+
+xlsx_path <- file.path(out_dir, "AHP_group_weights.xlsx")
+saveWorkbook(wb, xlsx_path, overwrite = TRUE)
+cat(sprintf("\nSaved: %s\n", xlsx_path))
+
+# ── STEP 7: Named weight vector ready for MCDA ──────────────── ####
+ahp_weights <- setNames(agg_result$weights, criteria)
+
+cat(sprintf("\n%s\n", strrep("=", 68)))
+cat("  ahp_weights — ready for weighted linear combination\n")
+cat(sprintf("%s\n", strrep("=", 68)))
+print(round(ahp_weights, 4))
+
+#C...CRITERIA PREPARATION################# 
+
+# ==============================================================
+#  DATA LOADING
+#  Packages: tidyr, purrr, data.table, lubridate, stringr,
+#            sp, arcgisbinding
+# ==============================================================
+library(tidyr)
+library(purrr)
+library(data.table)
 library(lubridate)
 library(stringr)
-library(spatstat)
-library(raster)
-library(lwgeom)
-library(terra)
-library(fmsb)
-#require("rnaturalearth") # maps
-#require("rnaturalearthdata") # high-resolution maps
-library(ggplot2)
-library(ggtext)
-library(patchwork)
-library(RColorBrewer)
-require(patchwork)
-require(scales)
-library(ggrepel)
-library(rnaturalearth)
-library(rnaturalearthhires)
-require(viridis)
-require(cowplot)
-require(ggspatial)
-require(patchwork)
-        
-# Create the plot
-ggplot() +
-  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +  # Plot world_cropped1 first
-  geom_sf(data = GNS1, fill = NA, color = "black", size = 2) +  # Reduced size for visibility
-  coord_sf(crs = st_crs(4326), expand = FALSE) +  # Set CRS and prevent expansion
-  theme_minimal()  # Minimal theme for clarity
+library(sp)
+library(arcgisbinding)
+require(dataframeexplorer)   # optional — data exploration helper
 
-remotes::install_github("ropensci/rnaturalearthhires")
-install.packages("rnaturalearthhires", repos = "https://ropensci.r-universe.dev", type = "source")
- 
+VMS_17_23 <- read.csv("C:/Users/Bonsu/Desktop/Resubmission/data/VMS_17_23.csv")
+
+# Add harbour
+harbor <- read.csv("C:/Users/Bonsu/Desktop/Resubmission/data/harbours.csv")
+harbor <- st_as_sf(harbor, coords = c("lon", "lat"), crs = 4326)
+
+new_rows <- st_sf(
+  name = c("WILHELMSHAVEN", "NORDERNEY", "NEUSTADT, HOLSTEIN", "KOLBERG",
+           "WITTDUEN", "SPIECKEROOG I.", "LANGEOOG, INSEL", "TEMUEZEN",
+           "MUKRAN", "NESSMERSIEL"),
+  harbour = c("WILHELMSHAVEN", "NORDERNEY", "NEUSTADT, HOLSTEIN", "KOLBERG",
+              "WITTDUEN", "SPIECKEROOG I.", "LANGEOOG, INSEL", "TEMUEZEN",
+              "MUKRAN", "NESSMERSIEL"),
+  geometry = st_sfc(
+    st_point(c(8.14033,  53.51817)),
+    st_point(c(7.13618,  53.73784)),
+    st_point(c(10.81172, 54.10264)),
+    st_point(c(15.55348, 54.18592)),
+    st_point(c(8.38321,  54.63224)),
+    st_point(c(7.697693, 53.76508)),
+    st_point(c(7.495911, 53.72467)),
+    st_point(c(3.81387,  51.3372)),
+    st_point(c(13.58732, 54.48507)),
+    st_point(c(7.35993,  53.68387))
+  )
+)
+
+st_crs(new_rows) <- st_crs(harbor)
+harbor <- harbor %>% bind_rows(new_rows)
+
+harbor_sf <- st_transform(harbor, crs = 3857)
+harbor_sf$harbour <- toupper(harbor_sf$harbour)
+harbor_sf <- harbor_sf %>%
+  rename(HARB_geom = geometry) %>%
+  distinct(harbour, .keep_all = TRUE)
+
+Harbor <- read.csv("C:/Users/Bonsu/Desktop/Resubmission/data/codetransl_ort.csv")
+Harbor <- Harbor %>%
+  add_row(CODE_ORT = "DESPI", NAME_ORT = "SPIECKEROOG I.",   X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "DELGO", NAME_ORT = "LANGEOOG, INSEL",  X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "NLTMZ", NAME_ORT = "TEMUEZEN",         X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "DEMUK", NAME_ORT = "MUKRAN",           X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "DENES", NAME_ORT = "NESSMERSIEL",      X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
+  add_row(CODE_ORT = "DENHO", NAME_ORT = "NEUSTADT, HOLSTEIN", X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA)
+
+nullport <- data.frame(
+  CODE_ORT = c("DESKQ", "DE69S"),
+  NAME_ORT = c("STRUKKAMP", "WITTDUEN")
+)
+
+Harbor <- Harbor %>%
+  left_join(nullport, by = "CODE_ORT") %>%
+  mutate(NAME_ORT = ifelse(NAME_ORT.x == "", coalesce(NAME_ORT.y, NAME_ORT.x), NAME_ORT.x)) %>%
+  dplyr::select(CODE_ORT, NAME_ORT)
+
+# Create empty departure/landing harbour columns
+VMS_17_23 <- VMS_17_23 %>%
+  mutate(DHARB = NA) %>%
+  relocate(DHARB, .before = 4)
+VMS_17_23 <- VMS_17_23 %>%
+  mutate(LHARB = NA) %>%
+  relocate(LHARB, .before = 5)
+
+# Fill DHARB and LHARB from Harbor lookup
+VMS_17_23_HARB <- VMS_17_23 %>%
+  left_join(Harbor %>% dplyr::select(CODE_ORT, NAME_ORT), by = c("FT_DHAR" = "CODE_ORT")) %>%
+  mutate(DHARB = ifelse(is.na(DHARB), NAME_ORT, DHARB)) %>%
+  dplyr::select(-NAME_ORT)
+
+VMS_17_23_HARB <- VMS_17_23_HARB %>%
+  left_join(Harbor %>% dplyr::select(CODE_ORT, NAME_ORT), by = c("FT_LHAR" = "CODE_ORT")) %>%
+  mutate(LHARB = ifelse(is.na(LHARB), NAME_ORT, LHARB)) %>%
+  dplyr::select(-NAME_ORT)
+
+# Add harbour geometries
+work <- VMS_17_23_HARB %>%
+  left_join(harbor_sf %>% dplyr::select(harbour, HARB_geom), by = c("DHARB" = "harbour")) %>%
+  rename(DHARB_geom = HARB_geom) %>%
+  relocate(DHARB_geom, .before = 6)
+
+work <- work %>%
+  left_join(harbor_sf %>% dplyr::select(harbour, HARB_geom), by = c("LHARB" = "harbour")) %>%
+  rename(LHARB_geom = HARB_geom) %>%
+  relocate(LHARB_geom, .before = 7)
+
+rm(VMS_17_23_HARB)
+
+
+################################################
 # Get world boundaries (countries)
+library(rnaturalearthhires)
+library(rnaturalearth)
+
+
 world <- ne_countries(scale = "large", returnclass = "sf")
 world <- st_transform(world, crs = 3857)
 #world <- st_transform(world, crs = 4326)
-        
+
+
+
 ocean <- ne_download(scale = "large", type = "ocean", category = "physical", returnclass = "sf")
 ocean <- st_transform(ocean, crs = 3857)
 #ocean <- st_transform(ocean, crs = 4326)
 
-        
+
 bbox <- st_bbox(c(xmin = 3, ymin = 53, xmax = 9.25, ymax = 56), crs = st_crs(4326))
 bbox_3857 <- st_transform(st_as_sfc(bbox), crs = 3857)
-        
-ocean_cropped <- st_crop(ocean, bbox)
-world_cropped <- st_crop(world, bbox)
 
+ocean_cropped <- st_crop(ocean, bbox_3857)
+world_cropped <- st_crop(world, bbox_3857)
 
 bbox1 <- st_bbox(c(xmin = 5.5, ymin = 53, xmax = 9.25, ymax = 55.45), crs = st_crs(4326))
 bbox_3857_1 <- st_transform(st_as_sfc(bbox1), crs = 3857)
 
 ocean_cropped1 <- st_crop(ocean_cropped, bbox_3857_1)
 world_cropped1 <- st_crop(world_cropped, bbox_3857_1)
-        
-#0.1 load primary ----
+# ocean_croppedx <- st_transform(ocean_cropped, crs = 4326)
+# world_croppedx <- st_transform(world_cropped, crs = 4326)
+# 
+# bbox1 <- st_bbox(c(xmin = 5.5, ymin = 53, xmax = 9.25, ymax = 55.45), crs = st_crs(4326))
+# bbox_3857_1 <- st_transform(st_as_sfc(bbox1), crs = 3857)
+# 
+# ocean_cropped1 <- st_crop(ocean_cropped, bbox_3857_1)
+# world_cropped1 <- st_crop(world_cropped, bbox_3857_1)
+
+DEEEZ <- st_read("C:/Users/Bonsu/Desktop/Resubmission/data/DE NS EEZ.shp")
+DEEEZ <- st_transform(DEEEZ, crs = 3857)
+
+csquare <- st_read("C:/Users/Bonsu/Desktop/Resubmission/data/CSquaresNorthSea_005_wgs84.shp")
+csquare <- st_transform(csquare, crs = 3857)
+csquare <- csquare %>%
+  dplyr::rename(CSquare = SP_ID)
+
+OWF <- st_read("C:/Users/Bonsu/Desktop/Resubmission/data/WindFarms20231001.shp")
+OWF <- st_transform(OWF, crs = 3857)
+OWFNS <- subset(OWF, 
+                Country == "DE" & 
+                  WindfarmSt %in% c("Fully Commissioned"))
+
+OWFNS <- OWFNS[st_intersects(OWFNS, DEEEZ, sparse = FALSE), ]
+# 
+GNS <- st_read("C:/Users/Bonsu/Desktop/Resubmission/data/eez_iho.shp")
+GNS <- st_transform(GNS, crs = 3857)
+GNS <- st_crop(GNS, st_bbox(bbox_3857))
+
+GNS1 <- st_crop(GNS, st_bbox(bbox_3857_1))
+# 
+# 
+NM <- st_read("C:/Users/Bonsu/Desktop/Resubmission/data/eez_12nm_v4.shp")
+NM <- st_transform(NM, crs = 3857)
+NM <- dplyr::filter (NM, TERRITORY1 == "Germany")
+NM <- st_crop(NM, st_bbox(bbox_3857))
+
+
 ## CONSERVATION AREAS
-fisheries_mgt <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/OtherUsesNActivities/N2k_DE/Fischereimanagement-v200-2104_p-WGS84-n.shp")
+fisheries_mgt <- st_read("C:/Users/Bonsu/Desktop/Resubmission/data/Fischereimanagement-v200-2104_p-WGS84-n.shp")
 #fisheries_mgt <- st_transform(fisheries_mgt, crs = 3857)
 fisheries_mgt1 <- head(fisheries_mgt, -1)
+fisheries_mgt1 <- st_transform(fisheries_mgt1, crs = 3857)
 
 
 Sylt <- head(fisheries_mgt1, -1)
@@ -86,659 +589,511 @@ Borkum <- tail(fisheries_mgt1, 2)
 Borkum <- st_union(Borkum)
 Borkum <- st_sf(geometry = Borkum)
 
-#EEZ DATA
-DEEEZ <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/DE NS EEZ.shp")
-DEEEZ <- st_transform(DEEEZ, crs = 3857)
-DEEEZ <- st_crop(DEEEZ, bbox_3857)
-DEEEZ1 <- st_crop(DEEEZ, bbox_3857_1)
 
-EEZ <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/DE NS EEZ.shp")
-EEZ <- st_transform(EEZ, crs = 3857)
 
-## CSQUARE
-csquare <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/CSquaresNorthSea_005_wgs84.shp")
-st_crs(csquare)
-csquare <- st_as_sf(csquare, crs = 4326)
-#csquare <- st_transform(csquare, crs = 3857)
-csquare <- csquare %>%
-  dplyr::rename(CSquare = SP_ID)
 
-NS_csquares <- st_intersection(csquare, DEEEZ)
-NS_csquares <- NS_csquares %>%
-  dplyr::select(CSquare, geometry)
 
-NS_csquares_cropped <- st_crop(NS_csquares, bbox_3857)
 
 
 
-#OWF DATA
-OWF <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/new data shapefiles/Windfarms sh/WindFarms20231001.shp")
-OWF <- st_transform(OWF, crs = 3857)
-OWFNS <- subset(OWF, 
-                Country == "DE" & 
-                  WindfarmSt %in% c("Fully Commissioned"))
 
-OWFNS <- OWFNS[st_intersects(OWFNS, DEEEZ, sparse = FALSE), ]
 
-OWFNScc <- OWFNS
 
-unique(OWF$WindfarmSt)
+# ==============================================================
+#C1...FISHING HOTSPOTS — Getis-Ord Gi* -----
+#  Packages: spdep, sf, dplyr, ggplot2, ggspatial
+#
+#  Distance calculation: significant hotspot POINTS (not polygons)
+#  Standardization: Linear Value Function, worst = p95
+# ==============================================================
 
-OWFNS_future <- subset(OWF, 
-                Country == "DE" & 
-                  WindfarmSt %in% c("Fully Commissioned", "Concept/Early Planning", "Consent Authorised", "Under Construction",
-                                    "Partial Generation/Under Construction", "Pre-Construction", "Consent Application Submitted",
-                                    "Development Zone" ))
+library(spdep)
+library(sf)
+library(dplyr)
+library(ggplot2)
+library(ggspatial)
 
-OWFNS_future <- OWFNS_future[st_intersects(OWFNS_future, DEEEZ, sparse = FALSE), ]
+# ── STEP 1: Prepare FPO data ─────────────────────────────────── ####
+FPO      <- subset(work, LE_GEAR == "FPO")
+FPO_geom <- st_as_sf(FPO, coords = c("SI_LONG", "SI_LATI"), crs = 4326) %>%
+  st_transform(crs = 3857)
 
-
-
-
-
-
-
-
-
-GNS <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/eez_iho.shp")
-GNS <- st_transform(GNS, crs = 3857)
-GNS <- st_crop(GNS, st_bbox(bbox_3857))
-
-GNS1 <- st_crop(GNS, st_bbox(bbox_3857_1))
-
-#WORLD DATA
-
-
-
-
-
-
-# 12NM
-NM <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/shapes/World_12NM_v4_20231025/eez_12nm_v4.shp")
-NM <- st_transform(NM, crs = 3857)
-NM <- dplyr::filter (NM, TERRITORY1 == "Germany")
-NM <- st_crop(NM, st_bbox(bbox_3857))
-
-### PB
-PB <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/plaicebox/DB_PlaiceBox_WGS84_vTIwi_Jan2001_G.shp")
-PB <- st_transform(PB, crs = 3857)
-PB <- st_crop(PB, st_bbox(bbox_3857))
-
-#PB_bbox <- st_sfc(
- # st_polygon(list(matrix(
-  #  c(6, 55.25, 9, 55.25, 9, 54, 5, 54, 6, 55.25), 
-   # ncol = 2, byrow = TRUE
-  #))), 
-  #crs = 4326
-#)
-
-#PB_bbox <- st_transform(PB_bbox, crs = 3857)
-#PB_cropped <- st_crop(PB, DEEEZ)
-
-#FOUNDATION AND SPECIES DATA
-OWFfoundation <- st_read("C:/Users/Bonsu/Documents/ArcGIS/Projects/Turbineshp.shp")
-OWFfoundation <- st_transform(OWFfoundation, crs = 3857)
-
-OWFSpeciesOverlap <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/speciesprevalence/owf_species_ca_overlap.shp")
-OWFSpeciesOverlap <- st_transform(OWFSpeciesOverlap, crs = 3857)
-
-## ## ## create a vesselcharacteristics table bz joining all vessels data from FIFA_ACTIV VESSEL REGISTRY DATA
-GR_2023 <- read.csv ("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/German fleet register/FIFAAKTIV_2023clean.csv")
-GR_2023 <- GR_2023 %>% rename(VE_REF = eunr)
-GR_2022 <- read.csv ("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/German fleet register/final_fifaaktiv_bis_2022_ble.csv")
-GR_2022 <- GR_2022 %>% 
-  rename(VE_REF = eunr) %>%
-  dplyr::select(-gueltig_von, -gueltig_bis)
-GR_2019 <- read.csv ("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/German fleet register/final_fifaaktiv_bis_2019_ble.csv")
-GR_2019 <- GR_2019 %>% 
-  rename(VE_REF = eunr) %>%
-  dplyr::select(-gueltig_von, -gueltig_bis)
-GR_2018 <- read.csv ("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/German fleet register/final_fifaaktiv_bis_2018_ble.csv")
-GR_2018 <- GR_2018 %>% 
-  rename(VE_REF = eunr) %>%
-  dplyr::select(-gueltig_von, -gueltig_bis)
-GR_2017 <- read.csv ("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/German fleet register/final_fifaaktiv_bis_2017_ble.csv")
-GR_2017 <- GR_2017 %>% 
-  rename(VE_REF = eunr) %>%
-  dplyr::select(-gueltig_von, -gueltig_bis)
-
-
-all_vessels <- bind_rows(GR_2023, GR_2017) %>%
-  distinct(VE_REF, .keep_all = TRUE)  # Keep the first occurrence of each unique VE_REF
-
-
-# load secondary data ---------------------------------
-#FISHERIES DATA
-load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2017.RData")
-VMSlog_2017 <- tacsatEflalo 
-rm(tacsatEflalo)
-load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2018.RData")
-VMSlog_2018 <- tacsatEflalo 
-rm(tacsatEflalo)
-load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2019.RData")
-VMSlog_2019 <- tacsatEflalo 
-rm(tacsatEflalo)
-load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2020.RData")
-VMSlog_2020 <- tacsatEflalo 
-rm(tacsatEflalo)
-load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2021.RData")
-VMSlog_2021 <- tacsatEflalo 
-rm(tacsatEflalo)
-load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2022.RData")
-VMSlog_2022 <- tacsatEflalo 
-rm(tacsatEflalo)
-load("Q:/Transfer/Prince/v20240710/tacsatEflalo_05_CatRevToPings_eflAll_TFI_2023.RData")
-VMSlog_2023 <- tacsatEflalo 
-rm(tacsatEflalo)
-
-
-load("Q:/Transfer/Prince/v20240710/cleanEflalo_2017.RData")
-cleanEflalo_2017 <- eflalo
-rm(eflalo)
-load("Q:/Transfer/Prince/v20240710/cleanEflalo_2018.RData")
-cleanEflalo_2018 <- eflalo
-rm(eflalo)
-load("Q:/Transfer/Prince/v20240710/cleanEflalo_2019.RData")
-cleanEflalo_2019 <- eflalo
-rm(eflalo)
-load("Q:/Transfer/Prince/v20240710/cleanEflalo_2020.RData")
-cleanEflalo_2020 <- eflalo
-rm(eflalo)
-load("Q:/Transfer/Prince/v20240710/cleanEflalo_2021.RData")
-cleanEflalo_2021 <- eflalo
-rm(eflalo)
-load("Q:/Transfer/Prince/v20240710/cleanEflalo_2022.RData")
-cleanEflalo_2022 <- eflalo
-rm(eflalo)
-load("Q:/Transfer/Prince/v20240710/cleanEflalo_2023.RData")
-cleanEflalo_2023 <- eflalo
-rm(eflalo)
-
-
-#0.2 clean data to keep VE_COU and EEZ ----
-VMSlog_2017DE <- subset(VMSlog_2017, EEZ == "DEU")
-VMSlog_2018DE <- subset(VMSlog_2018, EEZ == "DEU")
-VMSlog_2019DE <- subset(VMSlog_2019, EEZ == "DEU")
-VMSlog_2020DE <- subset(VMSlog_2020, EEZ == "DEU")
-VMSlog_2021DE <- subset(VMSlog_2021, EEZ == "DEU")
-VMSlog_2022DE <- subset(VMSlog_2022, EEZ == "DEU")
-VMSlog_2023DE <- subset(VMSlog_2023, EEZ == "DEU")
-
-
-#0.3 create unique FT_REF ----
-VMSlog_2017DEU <- VMSlog_2017DE %>%
-  mutate(FT_REF_uni = paste0("2017_", FT_REF)) %>%
-  relocate(FT_REF_uni, .before = 1)
-
-VMSlog_2018DEU <- VMSlog_2018DE %>%
-  mutate(FT_REF_uni = paste0("2018_", FT_REF)) %>%
-  relocate(FT_REF_uni, .before = 1)
-
-VMSlog_2019DEU <- VMSlog_2019DE %>%
-  mutate(FT_REF_uni = paste0("2019_", FT_REF)) %>%
-  relocate(FT_REF_uni, .before = 1)
-
-VMSlog_2020DEU <- VMSlog_2020DE %>%
-  mutate(FT_REF_uni = paste0("2020_", FT_REF)) %>%
-  relocate(FT_REF_uni, .before = 1)
-
-VMSlog_2021DEU <- VMSlog_2021DE %>%
-  mutate(FT_REF_uni = paste0("2021_", FT_REF)) %>%
-  relocate(FT_REF_uni, .before = 1)
-
-VMSlog_2022DEU <- VMSlog_2022DE %>%
-  mutate(FT_REF_uni = paste0("2022_", FT_REF)) %>%
-  relocate(FT_REF_uni, .before = 1)
-
-VMSlog_2023DEU <- VMSlog_2023DE %>%
-  mutate(FT_REF_uni = paste0("2023_", FT_REF)) %>%
-  relocate(FT_REF_uni, .before = 1)
-
-
-#0.4 add harbor per trip, per year ----
-unique_17 <- cleanEflalo_2017 %>%
-  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
-  distinct(FT_REF, .keep_all = TRUE)
-VMSlog_2017FT <- VMSlog_2017DEU %>%
-  left_join(unique_17 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
-  relocate(FT_DHAR, .before = 2) %>%
-  relocate(FT_LHAR, .before = 3)
-
-unique_18 <- cleanEflalo_2018 %>%
-  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
-  distinct(FT_REF, .keep_all = TRUE)
-VMSlog_2018FT <- VMSlog_2018DEU %>%
-  left_join(unique_18 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
-  relocate(FT_DHAR, .before = 2) %>%
-  relocate(FT_LHAR, .before = 3)
-
-unique_19 <- cleanEflalo_2019 %>%
-  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
-  distinct(FT_REF, .keep_all = TRUE)
-VMSlog_2019FT <- VMSlog_2019DEU %>%
-  left_join(unique_19 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
-  relocate(FT_DHAR, .before = 2) %>%
-  relocate(FT_LHAR, .before = 3)
-
-unique_20 <- cleanEflalo_2020 %>%
-  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
-  distinct(FT_REF, .keep_all = TRUE)
-VMSlog_2020FT <- VMSlog_2020DEU %>%
-  left_join(unique_20 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
-  relocate(FT_DHAR, .before = 2) %>%
-  relocate(FT_LHAR, .before = 3)
-
-unique_21 <- cleanEflalo_2021 %>%
-  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
-  distinct(FT_REF, .keep_all = TRUE)
-VMSlog_2021FT <- VMSlog_2021DEU %>%
-  left_join(unique_21 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
-  relocate(FT_DHAR, .before = 2) %>%
-  relocate(FT_LHAR, .before = 3)
-
-unique_22 <- cleanEflalo_2022 %>%
-  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
-  distinct(FT_REF, .keep_all = TRUE)
-VMSlog_2022FT <- VMSlog_2022DEU %>%
-  left_join(unique_22 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
-  relocate(FT_DHAR, .before = 2) %>%
-  relocate(FT_LHAR, .before = 3)  
-
-unique_23 <- cleanEflalo_2023 %>%
-  dplyr::select(FT_REF, FT_LHAR, FT_DHAR) %>%  # Select relevant columns
-  distinct(FT_REF, .keep_all = TRUE)
-VMSlog_2023FT <- VMSlog_2023DEU %>%
-  left_join(unique_23 %>% dplyr::select(FT_REF, FT_DHAR, FT_LHAR), by = "FT_REF") %>%
-  relocate(FT_DHAR, .before = 2) %>%
-  relocate(FT_LHAR, .before = 3)
-
-
-#0.5 merge all data -------
-VMS_17_23 <- bind_rows(VMSlog_2017FT, VMSlog_2018FT, VMSlog_2019FT, VMSlog_2020FT, VMSlog_2021FT, VMSlog_2022FT, VMSlog_2023FT)
-
-
-
-
-
-
-
-
-### load data from here -------------------
-VMS_17_23 <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/From R/excel outputs/VMS_17_23.csv")
-
-#0.6 add harbor -------
-harbor <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/OtherUsesNActivities/harbours.csv")
-harbor <- st_as_sf(harbor, coords = c("lon", "lat"), crs = 4326)
-
-##add other harbours
-new_rows <- st_sf(
-  name = c("WILHELMSHAVEN", "NORDERNEY", "NEUSTADT, HOLSTEIN", "KOLBERG", "WITTDUEN", "SPIECKEROOG I.", "LANGEOOG, INSEL", "TEMUEZEN", "MUKRAN", "NESSMERSIEL"),
-  harbour = c("WILHELMSHAVEN", "NORDERNEY", "NEUSTADT, HOLSTEIN", "KOLBERG", "WITTDUEN", "SPIECKEROOG I.", "LANGEOOG, INSEL", "TEMUEZEN", "MUKRAN", "NESSMERSIEL"),# New names
-  geometry = st_sfc(
-    st_point(c(8.14033, 53.51817)),
-    st_point(c(7.13618, 53.73784)),
-    st_point(c(10.81172, 54.10264)),
-    st_point(c(15.55348, 54.18592)),
-    st_point(c(8.38321, 54.63224)),
-    st_point(c(7.697693, 53.76508)),
-    st_point(c(7.495911, 53.72467)),
-    st_point(c(3.81387, 51.3372)),
-    st_point(c(13.58732, 54.48507)),
-    st_point(c(7.35993, 53.68387))
-  )
-)
-
-st_crs(new_rows) <- st_crs(harbor)
-#st_crs(new_rows)
-
-harbor <- harbor %>%
-  bind_rows(new_rows)
-
-harbor_sf <- st_transform(harbor, crs = 3857)
-
-#st_crs(harbor)
-
-
-harbor_sf$harbour <- toupper(harbor_sf$harbour)
-
-harbor_sf <- harbor_sf %>%
-  rename(HARB_geom = geometry)
-
-harbor_sf <- harbor_sf %>%
-  distinct(harbour, .keep_all = TRUE)
-
-
-Harbor <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/codetransl_ort.csv")
-Harbor <- Harbor %>%
-  add_row(CODE_ORT = "DESPI", NAME_ORT = "SPIECKEROOG I.",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
-  add_row(CODE_ORT = "DELGO", NAME_ORT = "LANGEOOG, INSEL",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
-  add_row(CODE_ORT = "NLTMZ", NAME_ORT = "TEMUEZEN",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
-  add_row(CODE_ORT = "DEMUK", NAME_ORT = "MUKRAN",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
-  add_row(CODE_ORT = "DENES", NAME_ORT = "NESSMERSIEL",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA) %>%
-  add_row(CODE_ORT = "DENHO", NAME_ORT = "NEUSTADT, HOLSTEIN",X... = NA, CODE_ORT_BLE = NA, CODE_LAND_ISO2 = NA, CODE_LAND_ISO3 = NA)
-
-
-## replace empty name orts
-nullport <- data.frame(
-  CODE_ORT = c("DESKQ", "DE69S"),
-  NAME_ORT = c("STRUKKAMP", "WITTDUEN") # Empty `nameort`
-)
-
-Harbor <- Harbor %>%
-  left_join(nullport, by = "CODE_ORT") %>%
-  mutate(NAME_ORT = ifelse(NAME_ORT.x == "", coalesce(NAME_ORT.y, NAME_ORT.x), NAME_ORT.x)) %>%
-  dplyr::select(CODE_ORT, NAME_ORT)
-
-#codeort = c("DEWFV", "DESKQ", "DE69S", "DE65G", "DERUR", "DEOOF"),
-
-#extra <- st_read("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/OtherUsesNActivities/portvesselsbytypePoint.shp")
-#extra2 <- st_read("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/OtherUsesNActivities/vp/portvesselsbytypePoint.shp")
-
-
-#unique(empty$FT_REF_uni)
-
-##  create empty columns for departure and landing harbour -----
-VMS_17_23 <- VMS_17_23 %>%
-  mutate(DHARB = NA) %>%   # Add the new column with NA values
-  relocate(DHARB, .before = 4)  # Move the new column to the desired position
-VMS_17_23 <- VMS_17_23 %>%
-  mutate(LHARB = NA) %>%   # Add the new column with NA values
-  relocate(LHARB, .before = 5)  # Move the new column to the desired position
-
-## fill DHARB and LHARB -------
-# Fill DHARB using Harbor table
-VMS_17_23_HARB <- VMS_17_23 %>%
-  left_join(Harbor %>% dplyr::select(CODE_ORT, NAME_ORT), by = c("FT_DHAR" = "CODE_ORT")) %>%
-  mutate(DHARB = ifelse(is.na(DHARB), NAME_ORT, DHARB)) %>%
-  dplyr::select(-NAME_ORT)  # Remove temporary column if not needed
-# Fill LHARB using Harbor table
-VMS_17_23_HARB <- VMS_17_23_HARB %>%
-  left_join(Harbor %>% dplyr::select(CODE_ORT, NAME_ORT), by = c("FT_LHAR" = "CODE_ORT")) %>%
-  mutate(LHARB = ifelse(is.na(LHARB), NAME_ORT, LHARB)) %>%
-  dplyr::select(-NAME_ORT)  # Remove temporary column if not needed
-
-
-## add harbour geometries ------
-#departure geometry
-work <- VMS_17_23_HARB %>%
-  left_join(harbor_sf %>%
-              dplyr::select(harbour, HARB_geom), by = c("DHARB" = "harbour"))
-work <- work %>%
-  rename(DHARB_geom = HARB_geom) %>%
-  relocate(DHARB_geom, .before = 6)
-#landing geometry  
-work <- work %>%
-  left_join(harbor_sf %>%
-              dplyr::select(harbour, HARB_geom), by = c("LHARB" = "harbour"))
-work <- work %>%
-  rename(LHARB_geom = HARB_geom) %>%
-  relocate(LHARB_geom, .before = 7)
-
-
-rm(VMS_17_23_HARB)
- 
-#empty <- work %>%
-#  dplyr::filter(sf::st_is_empty(LHARB_geom) & sf::st_is_empty(DHARB_geom))
-
-  #empty <- work %>%
-#  dplyr::filter(sf::st_is_empty(LHARB_geom))
-
-  #unique(empty$FT_REF_uni)
-
-# FINAL OUTPUT STEP 0 -------------------------
-
-
-
-setwd("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/R working directory")
-save.image("all_data.Rdata")
-
-
-
-
-
-
-#1: CRITERIA DATA CODING ----------------------
-
-###1.1.1 hotspot of fpo only -----
-FPO <- subset(work, LE_GEAR == "FPO")
-FPO_geom <- st_as_sf(FPO, coords = c("SI_LONG", "SI_LATI"), crs = 4326)
-FPO_geom <- st_transform(FPO_geom, crs = 3857)
-
-
-
-### calculate activity ----
+# ── STEP 2: Summarise activity per CSquare ──────────────────── ####
 summary_FPO_activity <- FPO_geom %>%
+  st_drop_geometry() %>%
   group_by(CSquare) %>%
   summarise(
-    avg_effort = mean(eff_hrs, na.rm = TRUE),
-    avg_landings = mean(cat_kg, na.rm = TRUE),
-    avg_CPUE = mean(cat_kg/eff_hrs, na.rm = TRUE),
-    geometry = first(geometry)  # Retain the first geometry in the group
+    avg_effort   = mean(eff_hrs,          na.rm = TRUE),
+    avg_landings = mean(cat_kg,           na.rm = TRUE),
+    avg_CPUE     = mean(cat_kg / eff_hrs, na.rm = TRUE)
   ) %>%
-  ungroup()
-summary_FPO_activity <- st_as_sf(summary_FPO_activity)
+  ungroup() %>%
+  left_join(
+    FPO_geom %>%
+      group_by(CSquare) %>%
+      slice(1) %>%
+      dplyr::select(CSquare, geometry),
+    by = "CSquare"
+  ) %>%
+  st_as_sf()
 
-###plot--------
-ggplot() +
-  geom_sf(data = NM, fill = NA, color = "grey80", alpha = 0.5, linetype = "dashed") +
-  geom_sf(data = world, fill = "grey80", color = NA, size = 0.3) +
-  geom_sf(data = ocean, fill = "grey80", color = NA, size = 0.3) +
-  geom_sf(data = DEEEZ, fill = NA, color = "black", alpha = 0.5) +  # EEZ layer
-  geom_sf(data = summary_FPO_activity, aes(fill = avg_CPUE), color = NA) +   # Fill based on avg_effort
-  scale_fill_gradient(low = "lightgreen", high = "darkgreen") +     # Gradient for avg_effort
-  geom_sf(data = OWFNS, fill = "grey20", color = "darkgrey", alpha = 0.7) +  # OWFNS layer
-  labs(
-    fill = "CPUE (kg)"
-  ) +
-  theme_minimal() +
-  theme(
-    plot.title = element_text(hjust = 0.5, size = 16, face = "bold"),  # Center and style title
-    legend.text = element_text(size = 10)    # Style legend text
+st_write(summary_FPO_activity,
+         file.path(out_dir, "summary_FPO_activity.gpkg"),
+         delete_dsn = TRUE)
+write.csv(st_drop_geometry(summary_FPO_activity),
+          file.path(out_dir, "summary_FPO_activity.csv"),
+          row.names = FALSE)
+
+# ── STEP 3: Gi* spatial weights + statistic ─────────────────── ####
+fishing_pts <- st_centroid(summary_FPO_activity) %>%
+  filter(!is.na(avg_CPUE))
+
+coords_mat <- st_coordinates(fishing_pts)
+nb         <- knn2nb(knearneigh(coords_mat, k = 8))
+nb_listw   <- nb2listw(nb, style = "B", zero.policy = TRUE)
+
+gi_star <- localG(fishing_pts$avg_CPUE, nb_listw, zero.policy = TRUE)
+
+fishing_pts <- fishing_pts %>%
+  mutate(
+    gi_z    = as.numeric(gi_star),
+    gi_pval = 2 * pnorm(-abs(gi_z)),
+    hotspot = case_when(
+      gi_z >  1.96 & gi_pval < 0.05 ~ "High cluster (p<0.05)",
+      gi_z >  1.645                  ~ "High cluster (p<0.10)",
+      gi_z < -1.96 & gi_pval < 0.05 ~ "Low cluster (p<0.05)",
+      TRUE                           ~ "Not significant"
+    )
   )
 
+# ── STEP 4: Build hotspot_sf from CSquare polygons ──────────── ####
+# CSquare shapefile provides correct polygon geometry for plotting.
+# Gi* attributes joined by matching CSquare key.
+# Polygons are for VISUALISATION only — not used for distance calculation.
+hotspot_sf <- csquare %>%
+  left_join(
+    fishing_pts %>% st_drop_geometry() %>%
+      dplyr::select(CSquare, gi_z, gi_pval, hotspot),
+    by = "CSquare"
+  ) %>%
+  filter(!is.na(hotspot))
 
-
-
-##1.1 FISHING HOTSPOTS in the North Sea ----
-## formula 2
-# Convert to spatial points for KDE analysis
-coords <- st_coordinates(st_centroid(summary_FPO_activity))
-values <- summary_FPO_activity$avg_CPUE
-
-# Remove rows with missing coordinates
-valid_coords <- coords[!is.na(coords[,1]) & !is.na(coords[,2]), ]
-valid_values <- values[!is.na(coords[,1]) & !is.na(coords[,2])]
-
-window <- owin(
-  xrange = range(valid_coords[,1]), 
-  yrange = range(valid_coords[,2])
+# ── STEP 5: Colour scale ────────────────────────────────────── ####
+sig_colours <- c(
+  "High cluster (p<0.05)" = "#d7191c",
+  "High cluster (p<0.10)" = "#fdae61",
+  "Not significant"       = "grey85",
+  "Low cluster (p<0.05)"  = "#2c7bb6"
 )
 
-# Create the point pattern with valid coordinates and fishing values as marks
-ppp_data <- ppp(
-  x = valid_coords[,1], 
-  y = valid_coords[,2], 
-  window = window
-)
+# ── STEP 6: Plot ────────────────────────────────────────────── ####
+DEEEZ1 <- st_crop(DEEEZ, bbox_3857_1)
 
-# Assign fishing values as marks
-marks(ppp_data) <- valid_values
-
-#print(length(valid_coords[,1]))  # Should match
-#print(length(valid_values))
-
-# Calculate kernel density
-density <- density.ppp(ppp_data, sigma = 20000, weights = valid_values, positive = TRUE)  # Adjust 'sigma' for smoothing
-
-# Convert density to a raster for ggplot
-density_raster <- raster(density)
-
-# Plot the KDE map
-ggplot() +
-  geom_sf(data = world_cropped, fill = "grey80", color = NA, size = 0.3) +
-  geom_raster(data = as.data.frame(density_raster, xy = TRUE), 
-              aes(x = x, y = y, fill = layer)) +
-  scale_fill_gradient(low = "yellow", high = "red", name = "Density") +
-  geom_sf(data = DEEEZ, fill = NA, color = "black") +
-  geom_sf(data = OWFNS, fill = "darkgrey", color = "darkgrey", alpha = 0.7) +
-  #  geom_sf(data = avgCPUE, fill = "lightgrey", color = NA) +# Add OWFcc layer
-  theme_minimal()
-
-
-
-
-
-### distance to hotspot --------
-# Define a threshold for hotspots (e.g., 90% of the maximum density)
-threshold <- 0.9 * max(values(density_raster), na.rm = TRUE)
-
-# Create a binary raster where hotspots are 1 and others are NA
-hotspot_raster <- density_raster
-values(hotspot_raster)[values(hotspot_raster) < threshold] <- NA
-
-# Convert binary raster to polygons
-hotspot_polygons <- rasterToPolygons(hotspot_raster, dissolve = TRUE)
-hotspot_sf <- st_as_sf(hotspot_polygons)
-
-# Calculate centroids for each hotspot
-hotspot_centroids <- st_centroid(hotspot_sf)
-st_crs(hotspot_sf) <- st_crs(OWFNS)
-# Ensure OWF is in the same CRS as the hotspots
-st_crs(hotspot_centroids) <- st_crs(OWFNS)
-OWFNS <- st_transform(OWFNScc, st_crs(hotspot_centroids))
-
-
-# Calculate distances
-distanceshot <- st_distance(OWFNS, hotspot_centroids)
-
-# Convert distances to a matrix for analysis
-dist_matrix <- as.matrix(distanceshot/1000)
-
-# Add the minimum distance to each OWF
-OWFNS$distance_to_nearest_hotspot <- apply(dist_matrix, 1, min)
-
-Hotspot_criteria <- OWFNS %>%
-  dplyr::select(1,31)
-
-Hotspot_criteria <- Hotspot_criteria[Hotspot_criteria$WindfarmId != "DE77", ]
-
-Hotspot_criteria <- Hotspot_criteria %>%
-  dplyr::rename(WindfarmID = WindfarmId)
- 
-
-
-ggplot() +
-  geom_sf(data = world_cropped, fill = "grey80", color = NA, size = 0.3) +
-  geom_sf(data = OWFNS, aes(color = distance_to_nearest_hotspot), size = 2) +
-  geom_sf(data = hotspot_sf, fill = "orange", alpha = 0.5) +
-  geom_sf(data = hotspot_centroids, color = "red", size = 3) +
-  geom_sf(data = DEEEZ, fill = NA, color = "black") +
-  #  geom_sf(data = OWFNS, fill = "darkgrey", color = "darkgrey", alpha = 0.7) +
-  labs(
-    color = "Distance (m)"
+hotspot_plot <- ggplot() +
+  geom_sf(data = world_cropped1,
+          fill = "grey80", color = NA, linewidth = 0.3) +
+  geom_sf(data = ocean_cropped1,
+          fill = "aliceblue", color = NA) +
+  geom_sf(data = hotspot_sf,
+          aes(fill = hotspot), color = NA) +
+  scale_fill_manual(values   = sig_colours,
+                    name     = "Hotspot (Gi* cluster)",
+                    na.value = "grey90") +
+  geom_sf(data = DEEEZ1,
+          fill = NA, color = "black", linewidth = 0.3) +
+  geom_sf(data = OWFNS,
+          fill = "darkgrey", color = "darkgrey", alpha = 0.7) +
+  theme_minimal() +
+  theme(
+    legend.position      = c(0.02, 0.02),
+    legend.justification = c(0, 0),
+    legend.background    = element_rect(fill  = alpha("white", 0.7),
+                                        color = NA),
+    legend.text          = element_text(size = 7),
+    legend.title         = element_text(size = 8, face = "bold"),
+    panel.border         = element_rect(fill      = NA,
+                                        color     = "black",
+                                        linewidth = 0.4),
+    panel.grid           = element_blank(),
+    axis.text            = element_blank(),
+    axis.ticks           = element_blank()
   ) +
-  theme_minimal()
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(
+    location    = "tr",
+    which_north = "true",
+    height      = unit(0.5, "cm"),
+    width       = unit(0.5, "cm")
+  )
+
+ggsave(
+  filename = file.path(out_dir, "hotspot.png"),
+  plot     = hotspot_plot,
+  width    = 6.5, height = 7, dpi = 1000, bg = "white"
+)
+cat(sprintf("Saved: %s/hotspot.png\n", out_dir))
+
+# ── STEP 7: Distance to nearest significant hotspot POINT ───── ####
+# Using significant points (gi_z > 1.96, p < 0.05) — not polygons.
+# Point-based distance is consistent with how Gi* was computed
+# and avoids polygon-size artefacts in distance measurement.
+
+hotspot_pts <- fishing_pts %>%
+  filter(gi_z > 1.96 & gi_pval < 0.05) %>%
+  st_transform(crs = 25832)
+
+OWFNS_proj <- st_transform(OWFNS, crs = 25832)
+
+cat(sprintf("\n  Significant hotspot points used for distance: %d\n",
+            nrow(hotspot_pts)))
+
+dist_to_hotspot <- st_distance(OWFNS_proj, hotspot_pts)
+
+OWFNS_proj$distance_to_nearest_hotspot <- apply(
+  as.matrix(dist_to_hotspot / 1000), 1, min   # m → km
+)
+
+# ── STEP 8: p95 worst bound ─────────────────────────────────── ####
+p95_hotspot <- quantile(
+  OWFNS_proj$distance_to_nearest_hotspot,
+  probs = 0.95, na.rm = TRUE
+)
+
+cat("══════════════════════════════════════════════════\n")
+cat("  DISTANCE TO HOTSPOT POINTS — Percentiles\n")
+cat("══════════════════════════════════════════════════\n")
+pcts <- quantile(OWFNS_proj$distance_to_nearest_hotspot,
+                 probs = c(0.50, 0.75, 0.90, 0.95, 0.99),
+                 na.rm = TRUE)
+for (i in seq_along(pcts)) {
+  cat(sprintf("  p%-4s : %6.2f km\n", names(pcts)[i], pcts[i]))
+}
+cat(sprintf("\n  Worst bound (p95) : %.2f km\n", p95_hotspot))
+cat("══════════════════════════════════════════════════\n")
+
+# ── STEP 9: LVF standardization ─────────────────────────────── ####
+# best  = 0 km        (OWF at hotspot — no extra travel needed)
+# worst = p95_hotspot (empirical operational limit)
+
+linear_vf <- function(x, best, worst) {
+  pmin(pmax((x - worst) / (best - worst), 0), 1)
+}
+
+Hotspot_criteria <- OWFNS_proj %>%
+  st_drop_geometry() %>%
+  dplyr::select(WindfarmId, distance_to_nearest_hotspot) %>%
+  filter(WindfarmId != "DE77") %>%
+  mutate(
+    Hotspot_std = linear_vf(
+      x     = distance_to_nearest_hotspot,
+      best  = 0,
+      worst = p95_hotspot
+    )
+  ) %>%
+  dplyr::rename(WindfarmID = WindfarmId)
+
+# ── STEP 10: Diagnostics ────────────────────────────────────── ####
+cat("\n── Gi* Hotspot Summary ────────────────────────────\n")
+cat(sprintf("  Total fishing points analysed      : %d\n",
+            nrow(fishing_pts)))
+cat(sprintf("  Significant hotspot cells (p<0.05) : %d (%.1f%%)\n",
+            sum(fishing_pts$gi_pval < 0.05 & fishing_pts$gi_z > 0),
+            100 * mean(fishing_pts$gi_pval < 0.05 & fishing_pts$gi_z > 0)))
+cat(sprintf("  Hotspot points for distance calc   : %d\n",
+            nrow(hotspot_pts)))
+cat(sprintf("  OWF distance range (km)            : %.1f – %.1f\n",
+            min(OWFNS_proj$distance_to_nearest_hotspot, na.rm = TRUE),
+            max(OWFNS_proj$distance_to_nearest_hotspot, na.rm = TRUE)))
+
+cat("\n══════════════════════════════════════════════════\n")
+cat("  HOTSPOT CRITERION — Standardized Scores\n")
+cat(sprintf("  best = 0 km  |  worst = %.2f km (p95)\n", p95_hotspot))
+cat("══════════════════════════════════════════════════\n")
+print(Hotspot_criteria %>% arrange(desc(Hotspot_std)),
+      row.names = FALSE, digits = 4)
+
+# ── STEP 11: Save ───────────────────────────────────────────── ####
+write.csv(Hotspot_criteria,
+          file.path(out_dir, "Hotspot_criteria.csv"),
+          row.names = FALSE)
+cat(sprintf("\nSaved: %s/Hotspot_criteria.csv\n", out_dir))
 
 
 
-##1.2 DISTANCE TO MAIN FISHING HARBORS (use the average distance from most used harbors) ---------
-### select needed columns ------
-FPO_csq <- left_join(FPO, csquare, by = "CSquare")
-distance_columns <- FPO_csq %>%
-  dplyr::select(1:28, 257:259)
 
-distance_columns <- st_as_sf(distance_columns, coords = c("SI_LONG", "SI_LATI"), crs = 4326)
+
+
+
+
+
+
+# ==============================================================
+#C2...DISTANCE TO MAIN FISHING HARBOURS -----
+#  Packages: (sf and dplyr already loaded)
+# ==============================================================
+FPO_csq          <- left_join(FPO, csquare, by = "CSquare")
+distance_columns <- FPO_csq %>% dplyr::select(1:28, 257:259)
+distance_columns <- st_as_sf(distance_columns,
+                             coords = c("SI_LONG", "SI_LATI"), crs = 4326)
 distance_columns <- st_transform(distance_columns, crs = 3857)
 
-
-### what is the most used home harbour -----------
-#count of dep harb by trip
-
+# Most-used departure harbour per trip
 most_used_deharb <- distance_columns %>%
   group_by(FT_REF_uni, DHARB) %>%
-  summarise(count = n(), .groups = "drop") %>%  # Count occurrences of each deharb per FT_REF_uni
+  summarise(count = n(), .groups = "drop") %>%
   group_by(FT_REF_uni) %>%
-  slice_max(count, n = 1, with_ties = FALSE) %>%  # Select the deharb with the highest count
+  slice_max(count, n = 1, with_ties = FALSE) %>%
   ungroup()
 
 Dharbused <- most_used_deharb %>%
- count(DHARB, name = "count") %>%
+  count(DHARB, name = "count") %>%
   arrange(desc(count))
 
-
-### what is the most used landing harbour -----------
-#count of lan harb by trip
+# Most-used landing harbour per trip
 most_used_lanharb <- distance_columns %>%
   group_by(FT_REF_uni, LHARB) %>%
-  summarise(count = n(), .groups = "drop") %>%  # Count occurrences of each deharb per FT_REF_uni
+  summarise(count = n(), .groups = "drop") %>%
   group_by(FT_REF_uni) %>%
-  slice_max(count, n = 1, with_ties = FALSE) %>%  # Select the deharb with the highest count
+  slice_max(count, n = 1, with_ties = FALSE) %>%
   ungroup()
 
 Lharbused <- most_used_lanharb %>%
   count(LHARB, name = "count") %>%
   arrange(desc(count))
 
-
-
-## NOT IMPORTANT BELOW
-### add distances of the of OWF to main departure harbours ----------
-################################################
-total_landings_by_port <- distance_columns %>%
-  group_by(DHARB) %>%
-  summarise(total_landings = sum(cat_kg, na.rm = TRUE))
-
-
-summary_harbors <- distance_columns %>%
-  dplyr::filter(DHARB %in% c("NORDDEICH", "ACCUMERSIEL", "HELGOLAND"))
-  group_by(DHARB) %>%
-  summarise(count = n())
-
-
-  summary_norddeich <- distance_columns %>%
-    dplyr::filter(DHARB %in% c("NORDDEICH"))
-
-HarbDist <- st_distance(OWFNS, summary_norddeich)
-dist_harb <- as.matrix(HarbDist/1000)
-median(dist_allHarb)
-
-################################
-
-NORDDEICH_harbor <- harbor_sf %>%
-  dplyr::filter(harbour == "NORDDEICH")
-
-NorddeichDist <- st_distance(OWFNScc, NORDDEICH_harbor)
-dist_matrixN <- as.matrix(NorddeichDist/1000)
+library(sf)
+library(dplyr)
 
 
 
-Distance_criteria  <- OWFNScc  # start criteria as the new OWF for analysis
-Distance_criteria$NorddeichDist <- apply(dist_matrixN, 1, min)
-Distance_criteria <- Distance_criteria %>%
-  filter(row_number() != 24) %>%
-  dplyr::rename(WindfarmID = WindfarmId)
+
+# ============================================================
+#  DISTANCE TO PORT — Full Pipeline
+#  1. Extract unique ports from FPO_dist
+#  2. Build port usage weights from trip data
+#  3. Calculate OWF-to-port distance matrix
+#  4. Compute usage-weighted mean distance per OWF
+#  5. Apply LVF using p95 trip distance as worst bound
+# ============================================================
+
+library(sf)
+library(dplyr)
+
+# ── STEP 1: Extract unique landing harbours ───────────────────
+FPO_dist <- distance_columns
 
 
 
-Distances <- Distance_criteria %>%
-  left_join(
-    Hotspot_criteria %>%
-      st_drop_geometry() %>%
-      dplyr::select(WindfarmID, distance_to_nearest_hotspot),
-    by = "WindfarmID"
+library(sf)
+library(dplyr)
+library(lubridate)
+
+# ── STEP 1: Parse datetime ─────────────────────────────────────
+FPO_dist <- FPO_dist %>%
+  mutate(SI_DATIM = ymd_hms(SI_DATIM, tz = "UTC"))
+
+# ── STEP 2: Reproject to metres ───────────────────────────────
+if (st_is_longlat(FPO_dist)) {
+  FPO_dist <- st_transform(FPO_dist, crs = 25832)
+}
+
+# ── STEP 3: Distance from each ping to its landing harbour ────
+FPO_dist <- FPO_dist %>%
+  mutate(
+    dist_from_harbour_m  = as.numeric(
+      st_distance(geometry, LHARB_geom, by_element = TRUE)
+    ),
+    dist_from_harbour_km = dist_from_harbour_m / 1000
   )
 
+# ── STEP 4: Max distance per trip ─────────────────────────────
+max_distance_per_trip <- FPO_dist %>%
+  st_drop_geometry() %>%
+  group_by(FT_REF_uni) %>%
+  summarise(
+    n_pings            = n(),
+    max_dist_km        = max(dist_from_harbour_km,  na.rm = TRUE),
+    mean_dist_km       = mean(dist_from_harbour_km, na.rm = TRUE),
+    furthest_ping_time = SI_DATIM[which.max(dist_from_harbour_km)],
+    .groups = "drop"
+  ) %>%
+  arrange(FT_REF_uni)
 
 
-##1.3 AGE OF WIND FARM----
-Age_criteria <- Distances %>%
-  mutate(ProjFullCo = ymd(ProjFullCo))
-current_year <- 2024
-Age_criteria <- Age_criteria %>%
-  mutate(Age = current_year - year(ProjFullCo))
+# ──  Extract unique landing harbours ─────────────────── ####
+ports_sf <- FPO_dist %>%
+  st_drop_geometry() %>%
+  dplyr::select(LHARB, LHARB_geom) %>%
+  distinct(LHARB, .keep_all = TRUE) %>%
+  st_set_geometry("LHARB_geom") %>%
+  st_set_crs(st_crs(FPO_dist))
+
+cat(sprintf("Unique landing harbours found: %d\n", nrow(ports_sf)))
+print(ports_sf %>% st_drop_geometry() %>% dplyr::select(LHARB))
 
 
-##1.4 OWF FOUNDATION TYPES----
+# ── STEP 2: Port usage weights from trip data ─────────────────
+port_usage <- FPO_dist %>%
+  st_drop_geometry() %>%
+  distinct(FT_REF_uni, LHARB) %>%         # one row per trip-harbour combo
+  count(LHARB, name = "n_trips") %>%
+  arrange(desc(n_trips))
+
+cat("\n  Port usage (trips per harbour):\n")
+print(port_usage, row.names = FALSE)
+
+# Merge weights onto ports_sf
+ports_sf <- ports_sf %>%
+  left_join(port_usage, by = "LHARB") %>%
+  mutate(weight = n_trips / sum(n_trips))
+
+# ── STEP 3: Align CRS ─────────────────────────────────────────
+OWFNS    <- st_transform(OWFNS,    crs = 25832)
+ports_sf <- st_transform(ports_sf, crs = 25832)
+
+# ── STEP 4: OWF × port distance matrix ────────────────────────
+# Rows = OWFs, cols = ports, values in km
+dist_matrix_km <- st_distance(OWFNS, ports_sf) %>%
+  units::drop_units() / 1000
+
+colnames(dist_matrix_km) <- ports_sf$LHARB
+rownames(dist_matrix_km) <- OWFNS$WindfarmId
+
+cat(sprintf("\n  Distance matrix: %d OWFs × %d ports\n",
+            nrow(dist_matrix_km), ncol(dist_matrix_km)))
+
+# ── STEP 5: Usage-weighted mean distance per OWF ──────────────
+weights <- ports_sf$weight
+
+OWFNS$weighted_mean_dist_port_km <- as.numeric(
+  dist_matrix_km %*% weights
+)
+
+# ── STEP 6: LVF using p95 trip distance as worst bound ────────
+# 
+# quantile(max_distance_per_trip$max_dist_km, probs = c(0.50, 0.75, 0.90, 0.95, 0.99))
+# 
+# cat("══════════════════════════════════════════════════\n")
+# cat("  DISTANCE PERCENTILES — Worst Bound Estimation\n")
+# cat("══════════════════════════════════════════════════\n")
+# pcts <- quantile(max_distance_per_trip$max_dist_km,
+#                  probs = c(0.50, 0.75, 0.90, 0.95, 0.99),
+#                  na.rm = TRUE)
+# 
+# for (i in seq_along(pcts)) {
+#   cat(sprintf("  p%-4s : %6.2f km\n", names(pcts)[i], pcts[i]))
+# }
+# 
+# cat(sprintf("\n  Suggested worst bound (p95) : %.2f km\n",
+#             pcts["95%"]))
+# cat(sprintf("  Trips beyond p95            : %d (%.1f%%)\n",
+#             sum(max_distance_per_trip$max_dist_km > pcts["95%"], na.rm = TRUE),
+#             100 * mean(max_distance_per_trip$max_dist_km > pcts["95%"], na.rm = TRUE)))
+# cat("══════════════════════════════════════════════════\n")
+
+p95_dist <- quantile(max_distance_per_trip$max_dist_km,
+                     probs = 0.95, na.rm = TRUE)
+
+cat(sprintf("\n  p95 trip distance (worst bound): %.2f km\n", p95_dist))
+
+linear_vf <- function(x, best, worst) {
+  pmin(pmax((x - worst) / (best - worst), 0), 1)
+}
+
+Port_criteria <- OWFNS %>%
+  st_drop_geometry() %>%
+  dplyr::select(WindfarmId, weighted_mean_dist_port_km) %>%
+  filter(WindfarmId != "DE77") %>%
+  mutate(
+    Port_std = linear_vf(
+      x     = weighted_mean_dist_port_km,
+      best  = 0,           # OWF at harbour — maximum accessibility
+      worst = p95_dist     # fleet operational limit from VMS data
+    )
+  ) %>%
+  dplyr::rename(WindfarmID = WindfarmId)
+
+# ── STEP 7: Summary ───────────────────────────────────────────
+cat("\n══════════════════════════════════════════════════════════\n")
+cat("  DISTANCE TO PORT — LVF Standardized Scores per OWF\n")
+cat(sprintf("  best = 0 km  |  worst = %.2f km (p95)\n", p95_dist))
+cat("══════════════════════════════════════════════════════════\n")
+cat(sprintf("  %-15s  %20s  %10s\n",
+            "WindfarmID", "Wtd Mean Dist (km)", "Port_std"))
+cat(sprintf("  %s\n", strrep("-", 50)))
+
+for (i in seq_len(nrow(Port_criteria))) {
+  r <- Port_criteria[i, ]
+  cat(sprintf("  %-15s  %20.2f  %10.4f\n",
+              r$WindfarmID,
+              r$weighted_mean_dist_port_km,
+              r$Port_std))
+}
+
+cat(sprintf("\n  Score range : %.4f – %.4f\n",
+            min(Port_criteria$Port_std),
+            max(Port_criteria$Port_std)))
+cat(sprintf("  OWFs beyond p95 (score = 0): %d\n",
+            sum(Port_criteria$Port_std == 0)))
+cat("══════════════════════════════════════════════════════════\n")
+
+# ── STEP 8: Save ───────────────────────────────────────────── ####
+write.csv(Port_criteria,
+          file.path(out_dir, "Port_criteria.csv"),
+          row.names = FALSE)
+cat(sprintf("\nSaved: %s/Port_criteria.csv\n", out_dir))
+
+
+
+##########################################################################################
+
+trip_duration <- FPO_dist %>%
+  st_drop_geometry() %>%
+  group_by(FT_REF_uni) %>%
+  summarise(
+    duration_hours = as.numeric(difftime(max(SI_DATIM), 
+                                         min(SI_DATIM), 
+                                         units = "hours")),
+    .groups = "drop"
+  )
+
+cat(sprintf("Trips > 30 hours: %d / %d  (%.1f%%)\n",
+            sum(trip_duration$duration_hours > 30),
+            nrow(trip_duration),
+            100 * mean(trip_duration$duration_hours > 30)))
+##########################################################################
+
+
+# ==============================================================
+#C3...AGE OF WIND FARM ----
+#  Packages: lubridate (already loaded above)
+# ==============================================================
+Age_criteria <- OWFNS %>%
+  mutate(
+    ProjFullCo = ymd(ProjFullCo),
+    Age_OWF    = 2025 - year(ProjFullCo),    # consistent column name
+    Age_std    = linear_vf(Age_OWF,
+                           best  = 20,
+                           worst = 0)
+  ) %>%
+  filter(WindfarmId != "DE77") %>%
+  dplyr::select(WindfarmId, ProjFullCo, Age_OWF, Age_std) %>%
+  dplyr::rename(WindfarmID = WindfarmId)
+
+st_write(Age_criteria, "C:/Users/Bonsu/Desktop/Resubmission/Age_criteria.gpkg", delete_dsn = TRUE)
+write.csv(Age_criteria, "C:/Users/Bonsu/Desktop/Resubmission/Age_criteria.csv", row.names = FALSE)
+
+
+
+
+# ==============================================================
+#C4...OWF FOUNDATION TYPES ----
+#  Packages: (dplyr already loaded)
+# ==============================================================
+OWFfoundation <- st_read("C:/Users/Bonsu/Documents/ArcGIS/Projects/Turbineshp.shp")
+OWFfoundation <- st_transform(OWFfoundation, crs = 3857)
+
 Foundation_Type <- OWFfoundation %>%
   st_drop_geometry() %>%
   dplyr::select(WindfarmID, Foundation)
@@ -747,42 +1102,1372 @@ grouped_foundation <- Foundation_Type %>%
   group_by(WindfarmID) %>%
   reframe(Foundation = unique(Foundation))
 
-Foundation_criteria <- Age_criteria %>%
-  left_join(grouped_foundation, by = "WindfarmID")
+# ── FTM for 3-level scale (0, 0.5, 1) ────────────────────────
+fuzzy_tfn <- list(
+  "0"   = c(l = 0.00, m = 0.00, u = 0.25),   # Low   — shoulder
+  "0.5" = c(l = 0.25, m = 0.50, u = 0.75),   # Medium — symmetric
+  "1"   = c(l = 0.75, m = 1.00, u = 1.00)    # High  — shoulder
+)
 
-Foundation_criteria <- Foundation_criteria[Foundation_criteria$WindfarmID != "DE77", ]
+fuzzy_cog <- function(score) {
+  key <- as.character(score)
+  mean(fuzzy_tfn[[key]])   # CoG = (l + m + u) / 3
+}
 
-Foundation_criteria <- Foundation_criteria %>%
-  slice(-c(2, 22))
+# ── Foundation criteria ───────────────────────────────────────
+Foundation_criteria <- grouped_foundation %>%
+  slice(-c(2, 22)) %>%
+  mutate(
+    Foundation_class = case_when(
+      Foundation == "Jacket (Piled)"          ~ 0.5,
+      Foundation == "Jacket (Suction Bucket)" ~ 0.5,
+      Foundation == "Tripod"                  ~ 0.5,
+      Foundation == "Tripile"                 ~ 0.5,
+      Foundation == "Monopile"                ~ 1.0,
+      TRUE                                    ~ 0.0
+    ),
+    Foundation_std = sapply(Foundation_class, fuzzy_cog)
+  ) %>%
+  dplyr::select(WindfarmID, Foundation, Foundation_class, Foundation_std)
+
+write.csv(Foundation_criteria, "C:/Users/Bonsu/Desktop/Resubmission/Foundation_criteria.csv", row.names = FALSE)
 
 
-##1.5 DEVELOPER EXPERIENCE----  
-Developer_criteria <- Foundation_criteria %>%
-  mutate(Experience = case_when(
-    Operators == "Ørsted" ~ "2",
-    Operators == "Vattenfall" ~ "2",
-    Operators == "RWE" ~ "1", # Assuming active is the desired value for "RWE"
-    TRUE ~ "0"  # All other company names
+
+
+
+
+# ==============================================================
+#C5...DEVELOPER EXPERIENCE ----
+#  Packages: (dplyr already loaded)
+# ==============================================================
+# ── FTM for 4-level scale (0, 0.33, 0.67, 1) ─────────────────
+fuzzy_tfn_4level <- list(
+  "0"    = c(l = 0.00, m = 0.00, u = 0.33),  # shoulder — lowest
+  "0.33" = c(l = 0.00, m = 0.33, u = 0.67),  # symmetric
+  "0.67" = c(l = 0.33, m = 0.67, u = 1.00),  # symmetric
+  "1"    = c(l = 0.67, m = 1.00, u = 1.00)   # shoulder — highest
+)
+
+fuzzy_cog_4level <- function(score) {
+  anchors <- c(0, 0.33, 0.67, 1)
+  key     <- as.character(anchors[which.min(abs(anchors - as.numeric(score)))])
+  mean(fuzzy_tfn_4level[[key]])
+}
+
+# ── Developer Experience criteria ─────────────────────────────
+Developer_criteria <- OWFNS %>%
+  mutate(
+    Experience = case_when(
+      Operators == "Ørsted"     ~ 1.00,
+      Operators == "Vattenfall" ~ 0.67,
+      Operators == "RWE"        ~ 0.33,
+      TRUE                      ~ 0.00
+    ),
+    DevExp_std = sapply(Experience, fuzzy_cog_4level)
+  ) %>%
+  filter(WindfarmId != "DE77") %>%
+  dplyr::select(WindfarmId, Operators, Experience, DevExp_std) %>%
+  dplyr::rename(WindfarmID = WindfarmId)
+
+st_write(Developer_criteria, "C:/Users/Bonsu/Desktop/Resubmission/Developer_criteria.gpkg", delete_dsn = TRUE)
+write.csv(Developer_criteria, "C:/Users/Bonsu/Desktop/Resubmission/Developer_criteria.csv", row.names = FALSE)
+
+
+
+
+
+#C6...SPECIES PREVALENCE ----------------------
+library(terra)
+library(exactextractr)
+library(dplyr)
+library(openxlsx)
+
+# ── STEP 1: Load and reproject SDM raster ───────────────────── ####
+# ==============================================================
+#  SPECIES PREVALENCE — PoC Extraction + Standardization
+#  Packages: terra, exactextractr, dplyr, openxlsx
+# ==============================================================
+
+
+poc.sdm_file <- terra::rast(
+  "C:/Users/Bonsu/Desktop/Resubmission/data/speciesprevalence/poc.sdm.2014.2023.tiff"
+)
+poc.sdm_file <- terra::project(poc.sdm_file, "EPSG:3857")
+
+# ── STEP 2: Mask to DEEZ and convert to dataframe ───────────── ####
+DEEEZ_3857       <- st_transform(DEEEZ, crs = 3857)
+poc_intersect_raster <- terra::mask(poc.sdm_file, vect(DEEEZ_3857))
+poc_intersect_df     <- as.data.frame(poc_intersect_raster, xy = TRUE)
+
+LOB_poc.sdm_df <- poc_intersect_df %>% dplyr::select(x, y, homarus.gammarus_2.3_20)
+CRE_poc.sdm_df <- poc_intersect_df %>% dplyr::select(x, y, cancer.pagurus_0.5_27.5)
+
+# ── STEP 3: Species inputs ──────────────────────────────────── ####
+species_inputs <- list(
+  LOB = list(
+    df    = LOB_poc.sdm_df,
+    col   = "homarus.gammarus_2.3_20",
+    label = "Homarus_gammarus"
+  ),
+  CRE = list(
+    df    = CRE_poc.sdm_df,
+    col   = "cancer.pagurus_0.5_27.5",
+    label = "Cancer_pagurus"
+  )
+)
+
+# ── STEP 4: OWF base — reproject to match raster CRS ────────── ####
+owf_base <- OWFNS %>%
+  filter(WindfarmId != "DE77") %>%
+  st_transform(crs = 3857)
+
+# ── STEP 5: Aggregate helper ────────────────────────────────── ####
+# Returns one row per OWF with pixel stats + coverage flag
+aggregate_poc <- function(extracted_list, owf_ids, label) {
+  
+  mapply(function(df, id) {
+    
+    df_valid <- df[!is.na(df$value), ]
+    
+    if (nrow(df_valid) == 0) {
+      return(data.frame(
+        WindfarmID        = id,
+        n_pixels_total    = nrow(df),
+        n_pixels_valid    = 0L,
+        poc_weighted_mean = NA_real_,
+        poc_mean          = NA_real_,
+        poc_max           = NA_real_,
+        poc_p90           = NA_real_,
+        coverage_flag     = "NO DATA"
+      ))
+    }
+    
+    data.frame(
+      WindfarmID        = id,
+      n_pixels_total    = nrow(df),
+      n_pixels_valid    = nrow(df_valid),
+      poc_weighted_mean = sum(df_valid$value * df_valid$coverage_fraction) /
+        sum(df_valid$coverage_fraction),
+      poc_mean          = mean(df_valid$value),
+      poc_max           = max(df_valid$value),
+      poc_p90           = quantile(df_valid$value, 0.90),
+      coverage_flag     = dplyr::case_when(
+        nrow(df_valid) == 0  ~ "NO DATA",
+        nrow(df_valid) <= 2  ~ "LOW (<= 2 px)",
+        nrow(df_valid) <= 5  ~ "SPARSE (3-5 px)",
+        TRUE                 ~ "OK"
+      )
+    )
+    
+  }, extracted_list, owf_ids, SIMPLIFY = FALSE) %>%
+    bind_rows() %>%
+    rename_with(~ paste0(label, "_", .), -WindfarmID)
+}
+
+# ── STEP 6: Main extraction loop ────────────────────────────── ####
+cat("══════════════════════════════════════════════════════\n")
+cat("  PoC EXTRACTION — ALL SPECIES\n")
+cat("══════════════════════════════════════════════════════\n\n")
+
+poc_results <- list()
+
+for (sp in names(species_inputs)) {
+  
+  sp_info <- species_inputs[[sp]]
+  cat(sprintf("── %s ──\n", sp_info$label))
+  
+  # df → raster directly
+  poc_r <- sp_info$df %>%
+    dplyr::select(x, y, poc = all_of(sp_info$col)) %>%
+    filter(!is.na(poc)) %>%
+    terra::rast(type = "xyz", crs = "EPSG:3857")
+  
+  cat(sprintf("  Raster: %d rows × %d cols  res=%.2f m\n",
+              nrow(poc_r), ncol(poc_r), res(poc_r)[1]))
+  
+  # Extract with coverage fractions
+  extracted <- exact_extract(poc_r, owf_base, fun = NULL, progress = FALSE)
+  
+  # Aggregate
+  result           <- aggregate_poc(extracted, owf_base$WindfarmId, sp_info$label)
+  poc_results[[sp]] <- result
+  
+  wm_col <- paste0(sp_info$label, "_poc_weighted_mean")
+  cat(sprintf("  Valid OWFs : %d / %d\n",
+              sum(!is.na(result[[wm_col]])), nrow(result)))
+  cat(sprintf("  PoC range  : %.4f – %.4f\n\n",
+              min(result[[wm_col]], na.rm = TRUE),
+              max(result[[wm_col]], na.rm = TRUE)))
+}
+
+# ── STEP 7: Standardize each species separately ─────────────── ####
+# Direction: lower PoC = less species = worst → best=1, worst=0
+linear_vf_01 <- function(x) {
+  pmin(pmax(x, 0), 1)
+}
+
+# ── Homarus gammarus (Lobster) ────────────────────────────────
+LOB_criteria <- poc_results[["LOB"]] %>%
+  dplyr::rename(
+    n_pixels_total    = Homarus_gammarus_n_pixels_total,
+    n_pixels_valid    = Homarus_gammarus_n_pixels_valid,
+    poc_weighted_mean = Homarus_gammarus_poc_weighted_mean,
+    poc_mean          = Homarus_gammarus_poc_mean,
+    poc_max           = Homarus_gammarus_poc_max,
+    poc_p90           = Homarus_gammarus_poc_p90,
+    coverage_flag     = Homarus_gammarus_coverage_flag
+  ) %>%
+  mutate(
+    LOB_std = linear_vf_01(poc_weighted_mean)
+  ) %>%
+  arrange(WindfarmID)
+
+cat("\n══════════════════════════════════════════════════════\n")
+cat("  Homarus gammarus — PoC Criteria\n")
+cat("══════════════════════════════════════════════════════\n")
+print(LOB_criteria, row.names = FALSE, digits = 4)
+
+# ── Save ───────────────────────────────────────────── ####
+write.csv(LOB_criteria,
+          file.path(out_dir, "LOB_criteria.csv"),
+          row.names = FALSE)
+cat(sprintf("\nSaved: %s/LOB_criteria.csv\n", out_dir))
+
+# ── Cancer pagurus (Brown Crab) ───────────────────────────────
+CRE_criteria <- poc_results[["CRE"]] %>%
+  dplyr::rename(
+    n_pixels_total    = Cancer_pagurus_n_pixels_total,
+    n_pixels_valid    = Cancer_pagurus_n_pixels_valid,
+    poc_weighted_mean = Cancer_pagurus_poc_weighted_mean,
+    poc_mean          = Cancer_pagurus_poc_mean,
+    poc_max           = Cancer_pagurus_poc_max,
+    poc_p90           = Cancer_pagurus_poc_p90,
+    coverage_flag     = Cancer_pagurus_coverage_flag
+  ) %>%
+  mutate(
+    CRE_std = linear_vf_01(poc_weighted_mean)
+  ) %>%
+  arrange(WindfarmID)
+
+cat("\n══════════════════════════════════════════════════════\n")
+cat("  Cancer pagurus — PoC Criteria\n")
+cat("══════════════════════════════════════════════════════\n")
+print(CRE_criteria, row.names = FALSE, digits = 4)
+
+# ── Save ───────────────────────────────────────────── ####
+write.csv(CRE_criteria,
+          file.path(out_dir, "CRE_criteria.csv"),
+          row.names = FALSE)
+cat(sprintf("\nSaved: %s/CRE_criteria.csv\n", out_dir))
+
+
+# ── STEP 8: Save each species as its own Excel file ───────────
+hdr_style <- createStyle(
+  fontColour     = "#FFFFFF",
+  fgFill         = "#2c3e50",
+  halign         = "CENTER",
+  textDecoration = "Bold",
+  border         = "Bottom",
+  borderColour   = "#FFFFFF"
+)
+
+flag_styles <- list(
+  "OK"              = createStyle(fgFill = "#d5f5e3"),
+  "SPARSE (3-5 px)" = createStyle(fgFill = "#fdebd0"),
+  "LOW (<= 2 px)"   = createStyle(fgFill = "#fadbd8"),
+  "NO DATA"         = createStyle(fgFill = "#d5d8dc")
+)
+
+species_tables <- list(
+  "Homarus_gammarus" = LOB_criteria,
+  "Cancer_pagurus"   = CRE_criteria
+)
+
+for (sp_name in names(species_tables)) {
+  
+  tbl <- species_tables[[sp_name]] %>%
+    mutate(across(where(is.numeric), ~ round(., 4)))
+  
+  wb_sp <- createWorkbook()
+  addWorksheet(wb_sp, substr(sp_name, 1, 31))
+  
+  writeData(wb_sp, substr(sp_name, 1, 31), tbl,
+            startRow = 1, startCol = 1,
+            headerStyle = hdr_style)
+  
+  # Colour by coverage flag
+  for (i in seq_len(nrow(tbl))) {
+    flag <- tbl$coverage_flag[i]
+    if (!is.na(flag) && flag %in% names(flag_styles))
+      addStyle(wb_sp, substr(sp_name, 1, 31),
+               style = flag_styles[[flag]],
+               rows  = i + 1,
+               cols  = 1:ncol(tbl),
+               stack = TRUE)
+  }
+  
+  setColWidths(wb_sp, substr(sp_name, 1, 31),
+               cols = 1:ncol(tbl), widths = "auto")
+  
+  save_path <- file.path(out_dir, paste0(sp_name, "_criteria.xlsx"))
+  saveWorkbook(wb_sp, save_path, overwrite = TRUE)
+  cat(sprintf("Saved: %s\n", save_path))
+}
+# ==============================================================
+#  DIAGNOSTIC PLOTS — Species PoC Maps + OWF Pixel Counts ---------------------------
+#  Packages: patchwork, scales, ggrepel, ggtext,
+#            RColorBrewer, viridis, cowplot, ggspatial,
+#            rnaturalearth, rnaturalearthhires, lwgeom
+# ==============================================================
+library(patchwork)
+library(scales)
+library(ggrepel)
+library(ggtext)
+library(RColorBrewer)
+library(viridis)
+library(cowplot)
+library(ggspatial)
+library(rnaturalearth)
+library(rnaturalearthhires)
+library(lwgeom)
+
+library(ggplot2)
+library(patchwork)
+library(scales)
+library(ggrepel)
+library(ggspatial)
+
+
+# ── Shared map theme ───────────────────────────────────────────
+map_theme <- theme_minimal(base_size = 10) +
+  theme(
+    panel.grid       = element_line(color = "grey92", linewidth = 0.3),
+    axis.text        = element_text(size = 7),
+    legend.title     = element_text(size = 8, face = "bold"),
+    legend.text      = element_text(size = 7),
+    plot.title       = element_text(size = 10, face = "bold"),
+    plot.subtitle    = element_text(size = 8, color = "grey40"),
+    legend.key.width = unit(0.8, "cm")
+  )
+
+# ── Species inputs ─────────────────────────────────────────────
+species_inputs <- list(
+  LOB = list(
+    df         = LOB_poc.sdm_df,
+    col        = "homarus.gammarus_2.3_20",
+    label      = "Homarus gammarus (Lobster)",
+    short      = "LOB",
+    color_high = "#1a6b3c",
+    criteria   = LOB_criteria,      # from poc_extraction_final.R
+    std_col    = "LOB_std"
+  ),
+  CRE = list(
+    df         = CRE_poc.sdm_df,
+    col        = "cancer.pagurus_0.5_27.5",
+    label      = "Cancer pagurus (Brown Crab)",
+    short      = "CRE",
+    color_high = "#b5451b",
+    criteria   = CRE_criteria,      # from poc_extraction_final.R
+    std_col    = "CRE_std"
+  )
+)
+
+# ── Coverage flag colours ──────────────────────────────────────
+flag_colours <- c(
+  "OK"              = "#2c7bb6",
+  "SPARSE (3-5 px)" = "#fdae61",
+  "LOW (<= 2 px)"   = "#d7191c",
+  "NO DATA"         = "grey50"
+)
+
+# ── owf_base must be in 3857 to match raster CRS ──────────────
+owf_base_plot <- OWFNS %>%
+  filter(WindfarmId != "DE77") %>%
+  st_transform(crs = 3857)
+
+# ── Main loop ─────────────────────────────────────────────────
+all_plots <- list()
+
+for (sp in names(species_inputs)) {
+  
+  sp_info <- species_inputs[[sp]]
+  cat(sprintf("\nBuilding plots for %s...\n", sp_info$label))
+  
+  # ── Rebuild raster from df for plotting ─────────────────────
+  poc_r <- sp_info$df %>%
+    dplyr::select(x, y, poc = all_of(sp_info$col)) %>%
+    filter(!is.na(poc)) %>%
+    terra::rast(type = "xyz", crs = "EPSG:3857")
+  
+  poc_df <- as.data.frame(poc_r, xy = TRUE) %>%
+    setNames(c("x", "y", "poc")) %>%
+    filter(!is.na(poc))
+  
+  # ── Join criteria stats back to OWF spatial object ──────────
+  # criteria table already has: WindfarmID, n_pixels_valid,
+  # poc_weighted_mean, poc_mean, poc_max, poc_p90,
+  # coverage_flag, LOB_std / CRE_std
+  owf_plot <- owf_base_plot %>%
+    left_join(
+      sp_info$criteria %>% dplyr::rename(WindfarmId = WindfarmID),
+      by = "WindfarmId"
+    )
+  
+  # ── Console flag summary ─────────────────────────────────────
+  cat("  Pixel coverage flags:\n")
+  print(table(owf_plot$coverage_flag))
+  
+  # ── PLOT 1: PoC raster + OWF outlines ───────────────────────
+  p1 <- ggplot() +
+    geom_raster(data = poc_df,
+                aes(x = x, y = y, fill = poc)) +
+    scale_fill_gradient(low    = "lightyellow",
+                        high   = sp_info$color_high,
+                        name   = "PoC",
+                        limits = c(0, 1),
+                        labels = percent_format()) +
+    geom_sf(data = world_cropped,
+            fill = "grey75", color = NA) +
+    geom_sf(data = owf_plot,
+            fill = NA, color = "black", linewidth = 0.4) +
+    geom_sf(data = DEEEZ,
+            fill = NA, color = "steelblue",
+            linewidth = 0.3, linetype = "dashed") +
+    coord_sf(xlim = range(poc_df$x),
+             ylim = range(poc_df$y)) +
+    labs(title    = sprintf("%s — PoC Distribution", sp_info$label),
+         subtitle = "Black outlines = OWF footprints") +
+    map_theme
+  
+  # ── PLOT 2: Weighted mean PoC per OWF choropleth ────────────
+  p2 <- ggplot() +
+    geom_sf(data = world_cropped,
+            fill = "grey75", color = NA) +
+    geom_sf(data = owf_plot,
+            aes(fill = poc_weighted_mean),
+            color = "white", linewidth = 0.2) +
+    scale_fill_gradient(low      = "lightyellow",
+                        high     = sp_info$color_high,
+                        name     = "Mean PoC",
+                        limits   = c(0, 1),
+                        na.value = "grey50",
+                        labels   = percent_format()) +
+    geom_sf(data = DEEEZ,
+            fill = NA, color = "steelblue",
+            linewidth = 0.3, linetype = "dashed") +
+    labs(title    = sprintf("%s — Weighted Mean PoC per OWF", sp_info$label),
+         subtitle = "Grey = no data (zero valid pixels)") +
+    map_theme
+  
+  # ── PLOT 3: Coverage flag map ────────────────────────────────
+  p3 <- ggplot() +
+    geom_sf(data = world_cropped,
+            fill = "grey75", color = NA) +
+    geom_sf(data = owf_plot,
+            aes(fill = coverage_flag),
+            color = "white", linewidth = 0.2) +
+    scale_fill_manual(values = flag_colours,
+                      name   = "Pixel coverage",
+                      drop   = FALSE) +
+    geom_sf(data = DEEEZ,
+            fill = NA, color = "steelblue",
+            linewidth = 0.3, linetype = "dashed") +
+    labs(title    = sprintf("%s — Pixel Count Flag per OWF", sp_info$label),
+         subtitle = "Red/orange OWFs may need CRS or resolution check") +
+    map_theme
+  
+  # ── PLOT 4: Pixel count vs PoC scatter ──────────────────────
+  scatter_df <- sp_info$criteria %>%
+    filter(!is.na(poc_weighted_mean))
+  
+  p4 <- ggplot(scatter_df,
+               aes(x     = n_pixels_valid,
+                   y     = poc_weighted_mean,
+                   color = coverage_flag,
+                   label = WindfarmID)) +
+    geom_point(size = 2.5, alpha = 0.85) +
+    ggrepel::geom_text_repel(size = 2.5, max.overlaps = 15,
+                             color = "grey30") +
+    scale_color_manual(values = flag_colours,
+                       name   = "Coverage flag") +
+    scale_y_continuous(labels = percent_format(),
+                       limits = c(0, 1)) +
+    scale_x_continuous(trans  = "log1p",
+                       breaks = c(0, 1, 2, 5, 10, 25,
+                                  50, 100, 250, 500)) +
+    geom_vline(xintercept = 5, linetype = "dashed",
+               color = "#d7191c", linewidth = 0.5) +
+    annotate("text", x = 6, y = 0.05,
+             label = "Sparse threshold\n(5 px)",
+             size  = 2.5, color = "#d7191c", hjust = 0) +
+    labs(title    = sprintf("%s — Pixel Count vs PoC", sp_info$label),
+         subtitle = "x-axis log scale | labelled = WindfarmID",
+         x        = "Valid pixels (log scale)",
+         y        = "Weighted mean PoC") +
+    theme_minimal(base_size = 10) +
+    theme(legend.position = "bottom",
+          plot.title      = element_text(size = 10, face = "bold"),
+          plot.subtitle   = element_text(size = 8,  color = "grey40"))
+  
+  all_plots[[sp]] <- list(p1 = p1, p2 = p2, p3 = p3, p4 = p4)
+  
+  # ── 2×2 panel — save directly without printing to viewer ─────
+  # (avoids RStudio plot window size error for complex patchworks)
+  combined <- (p1 | p2) / (p3 | p4) +
+    plot_annotation(
+      title = sp_info$label,
+      theme = theme(plot.title = element_text(size  = 13,
+                                              face  = "bold",
+                                              hjust = 0.5))
+    )
+  
+  ggsave(
+    filename = file.path(out_dir,
+                         sprintf("%s_poc_diagnostic.png", sp_info$short)),
+    plot     = combined,
+    width    = 14, height = 10, dpi = 300, bg = "white"
+  )
+  cat(sprintf("  Saved: %s/%s_poc_diagnostic.png\n",
+              out_dir, sp_info$short))
+}
+
+# ── Side-by-side species comparison ───────────────────────────
+comparison_plot <- (all_plots[["LOB"]]$p1 | all_plots[["CRE"]]$p1) +
+  plot_annotation(
+    title    = "Potential of Occurrence — Lobster vs Brown Crab",
+    subtitle = "North Sea OWFs overlaid",
+    theme    = theme(
+      plot.title    = element_text(size = 12, face = "bold", hjust = 0.5),
+      plot.subtitle = element_text(size = 9,  hjust = 0.5,  color = "grey40")
+    )
+  )
+
+ggsave(
+  file.path(out_dir, "species_comparison_poc.png"),
+  plot   = comparison_plot,
+  width  = 16, height = 7, dpi = 300, bg = "white"
+)
+cat(sprintf("Saved: %s/species_comparison_poc.png\n", out_dir))
+
+
+
+
+
+
+# ==============================================================
+#C7  OWF RANKING & LOO SENSITIVITY ANALYSIS ---------------
+#  Packages: dplyr, openxlsx, ggplot2
+#  
+#  Purpose:
+#  1. Calculate final OWF rankings for LOB and CRE separately
+#  2. Perform Leave-One-Out analysis (8 experts → 8 LOO scenarios)
+#  3. Compute Spearman's ρ between full ranking and each LOO ranking
+#  4. Identify experts whose exclusion materially affects results
+# ==============================================================
+
+library(dplyr)
+library(openxlsx)
+library(ggplot2)
+
+# ── Helper: Recalculate AHP weights excluding one expert ──────
+compute_loo_weights <- function(matrices_list, expert_to_exclude) {
+  
+  # Filter out the excluded expert
+  loo_matrices <- matrices_list[names(matrices_list) != expert_to_exclude]
+  
+  n_criteria <- nrow(loo_matrices[[1]])
+  n_experts  <- length(loo_matrices)
+  
+  # AIJ: geometric mean of remaining matrices
+  aggregated_matrix <- matrix(0, nrow = n_criteria, ncol = n_criteria)
+  
+  for (i in seq_len(n_criteria)) {
+    for (j in seq_len(n_criteria)) {
+      cell_values <- sapply(loo_matrices, function(mat) mat[i, j])
+      aggregated_matrix[i, j] <- exp(mean(log(cell_values)))
+    }
+  }
+  
+  rownames(aggregated_matrix) <- rownames(loo_matrices[[1]])
+  colnames(aggregated_matrix) <- colnames(loo_matrices[[1]])
+  
+  # Compute eigenvector weights
+  result <- compute_ahp(aggregated_matrix)
+  
+  weights <- setNames(result$weights, rownames(aggregated_matrix))
+  
+  return(list(
+    weights    = weights,
+    matrix     = aggregated_matrix,
+    CR         = result$CR,
+    n_experts  = n_experts
   ))
-
-##1.4. cont.. FOUNDATION TYPES----  
-Foundation_criteria <- Developer_criteria %>%
-  mutate(FoundationType = case_when(
-    Foundation == "Jacket (Piled)" ~ "1",
-    Foundation == "Jacket (Suction Bucket)" ~ "1",
-    Foundation == "Tripod" ~ "2",
-    Foundation == "Tripile" ~ "2",
-    Foundation == "Monopile" ~ "3",
-    TRUE ~ "0"  # All other company names
-  ))
-
-#Foundation_criteria <- Foundation_criteria %>%
- # slice(-c(2, 22))
+}
 
 
-##1.6 SPECIES PREVALENCE ----  
 
-gdb_path <- "P:/Thuenen/All/Marine_Plan/files/EUSeaMap_2023.gdb"
+
+
+# ==============================================================
+#C8...FINAL CRITERIA ANALYSIS ---------------
+# ==============================================================
+
+# ── STEP 1: Merge all criterion scores ──────────────────────── ####
+
+# # ##RELOAD ALL CRITERIA####--------------
+# OWF_Rankings_LOO_Analysis <- read.xlsx("C:/Users/Bonsu/Desktop/Resubmission/OWF_Rankings_LOO_Analysis.xlsx")
+# Developer_criteria <- st_read("C:/Users/Bonsu/Desktop/Resubmission/Developer_criteria.gpkg")
+# Age_criteria <- st_read("C:/Users/Bonsu/Desktop/Resubmission/Age_criteria.gpkg")
+# 
+# Foundation_criteria <- read.csv("C:/Users/Bonsu/Desktop/Resubmission/Foundation_criteria.csv")
+# Hotspot_criteria <- read.csv("C:/Users/Bonsu/Desktop/Resubmission/Hotspot_criteria.csv")
+
+
+
+cat("══════════════════════════════════════════════════════════\n")
+cat("  STEP 1: Merging Criterion Scores\n")
+cat("══════════════════════════════════════════════════════════\n")
+
+# Base: Age, Foundation, Developer, Port, Hotspot (common to both species)
+base_criteria <- Age_criteria %>%
+  st_drop_geometry() %>%
+  dplyr::select(WindfarmID, Age_std) %>%
+  left_join(Foundation_criteria %>% dplyr::select(WindfarmID, Foundation_std),
+            by = "WindfarmID") %>%
+  left_join(Developer_criteria %>% st_drop_geometry() %>% 
+              dplyr::select(WindfarmID, DevExp_std),
+            by = "WindfarmID") %>%
+  left_join(Port_criteria %>% dplyr::select(WindfarmID, Port_std),
+            by = "WindfarmID") %>%
+  left_join(Hotspot_criteria %>% dplyr::select(WindfarmID, Hotspot_std),
+            by = "WindfarmID")
+
+# LOB: add Lobster species prevalence
+LOB_full <- base_criteria %>%
+  left_join(LOB_criteria %>% dplyr::select(WindfarmID, LOB_std),
+            by = "WindfarmID") %>%
+  rename(Species_std = LOB_std)
+
+# CRE: add Crab species prevalence
+CRE_full <- base_criteria %>%
+  left_join(CRE_criteria %>% dplyr::select(WindfarmID, CRE_std),
+            by = "WindfarmID") %>%
+  rename(Species_std = CRE_std)
+
+cat(sprintf("  OWFs with complete data (LOB): %d\n", 
+            sum(complete.cases(LOB_full))))
+cat(sprintf("  OWFs with complete data (CRE): %d\n\n", 
+            sum(complete.cases(CRE_full))))
+
+# ── STEP 2: Calculate baseline rankings (all 8 experts) ─────── ####
+cat("══════════════════════════════════════════════════════════\n")
+cat("  STEP 2: Baseline Rankings (All 8 Experts)\n")
+cat("══════════════════════════════════════════════════════════\n")
+
+# Map standardized column names to AHP weight names
+# ahp_weights has: Age_OWF, Foundation_Type, Developer_Experience, 
+#                  Species_Prevalence, Distance_Port, Distance_Hotspot
+
+calculate_owf_scores <- function(criteria_df, weights) {
+  criteria_df %>%
+    mutate(
+      Score =
+        Age_std         * weights["Age_OWF"] +
+        Foundation_std  * weights["Foundation_Type"] +
+        DevExp_std      * weights["Developer_Experience"] +
+        Species_std     * weights["Species_Prevalence"] +
+        Port_std        * weights["Distance_Port"] +
+        Hotspot_std     * weights["Distance_Hotspot"]
+    ) %>%
+    arrange(desc(Score)) %>%
+    mutate(Rank = row_number())
+}
+
+
+
+
+# Baseline rankings
+LOB_baseline <- calculate_owf_scores(LOB_full, ahp_weights)
+CRE_baseline <- calculate_owf_scores(CRE_full, ahp_weights)
+
+
+#REDONE BASELINE RANKINGS -----------
+LOB_joined <- LOB_baseline %>%
+  dplyr::select(WindfarmID, Rank) %>%
+  inner_join(LOB_loo %>% dplyr::select(WindfarmID, Rank),
+             by = "WindfarmID", suffix = c("_base", "_loo"))
+
+LOB_cor <- cor.test(LOB_joined$Rank_base, LOB_joined$Rank_loo,
+                    method = "spearman", exact = FALSE)
+
+CRE_joined <- CRE_baseline %>%
+  dplyr::select(WindfarmID, Rank) %>%
+  inner_join(CRE_loo %>% dplyr::select(WindfarmID, Rank),
+             by = "WindfarmID", suffix = c("_base", "_loo"))
+
+CRE_cor <- cor.test(CRE_joined$Rank_base, CRE_joined$Rank_loo,
+                    method = "spearman", exact = FALSE)
+
+cat("Baseline LOB Ranks:\n")
+print(LOB_baseline[, c("WindfarmID", "Rank")])
+
+write.csv(LOB_baseline,
+          file.path(out_dir, "LOB_baseline.csv"),
+          row.names = FALSE)
+cat(sprintf("\nSaved: %s/LOB_baseline.csv\n", out_dir))
+
+
+write.csv(CRE_baseline,
+          file.path(out_dir, "CRE_baseline.csv"),
+          row.names = FALSE)
+cat(sprintf("\nSaved: %s/CRE_baseline.csv\n", out_dir))
+
+
+# Print top 10
+cat("\n── LOB (Lobster) Top 10 ──\n")
+print(LOB_baseline %>%
+        dplyr::select(Rank, WindfarmID, Score) %>%
+        head(10),
+      row.names = FALSE, digits = 4)
+
+cat("\n── CRE (Brown Crab) Top 10 ──\n")
+print(CRE_baseline %>%
+        dplyr::select(Rank, WindfarmID, Score) %>%
+        head(10),
+      row.names = FALSE, digits = 4)
+
+# ── STEP 3: Leave-One-Out Analysis ──────────────────────────── ####
+cat("\n══════════════════════════════════════════════════════════\n")
+cat("  STEP 3: Leave-One-Out Sensitivity Analysis\n")
+cat("══════════════════════════════════════════════════════════\n\n")
+
+expert_names <- names(comparison_matrices)
+n_experts    <- length(expert_names)
+
+# Storage for LOO results
+loo_results_LOB <- list()
+loo_results_CRE <- list()
+loo_summary     <- data.frame(
+  Expert_Excluded  = character(),
+  Passed_CR        = character(),
+  LOB_Spearman_rho = numeric(),
+  LOB_p_value      = numeric(),
+  CRE_Spearman_rho = numeric(),
+  CRE_p_value      = numeric(),
+  stringsAsFactors = FALSE
+)
+
+
+
+options(scipen = 999)
+
+
+for (expert in expert_names) {
+
+  cat(sprintf("── Excluding %s ──\n", expert))
+
+  passed_cr   <- all_results[[expert]]$consistent
+  loo_weights <- compute_loo_weights(comparison_matrices, expert)
+
+  cat(sprintf("  Remaining experts: %d\n", loo_weights$n_experts))
+  cat(sprintf("  New CR: %.4f\n", loo_weights$CR))
+
+  LOB_loo <- calculate_owf_scores(LOB_full, loo_weights$weights)
+  CRE_loo <- calculate_owf_scores(CRE_full, loo_weights$weights)
+
+  # ── Join on WindfarmID so ranks are aligned to the same OWF ──
+  LOB_joined <- LOB_baseline %>%
+    dplyr::select(WindfarmID, Rank) %>%
+    inner_join(LOB_loo %>% dplyr::select(WindfarmID, Rank),
+               by = "WindfarmID", suffix = c("_base", "_loo"))
+
+  CRE_joined <- CRE_baseline %>%
+    dplyr::select(WindfarmID, Rank) %>%
+    inner_join(CRE_loo %>% dplyr::select(WindfarmID, Rank),
+               by = "WindfarmID", suffix = c("_base", "_loo"))
+
+  LOB_cor <- cor.test(LOB_joined$Rank_base, LOB_joined$Rank_loo,
+                      method = "spearman", exact = FALSE)
+  CRE_cor <- cor.test(CRE_joined$Rank_base, CRE_joined$Rank_loo,
+                      method = "spearman", exact = FALSE)
+
+  cat(sprintf("  LOB Spearman ρ: %.6f (p = %.6f)\n",
+              as.numeric(LOB_cor$estimate), LOB_cor$p.value))
+  cat(sprintf("  CRE Spearman ρ: %.6f (p = %.6f)\n\n",
+              as.numeric(CRE_cor$estimate), CRE_cor$p.value))
+
+  loo_results_LOB[[expert]] <- LOB_loo
+  loo_results_CRE[[expert]] <- CRE_loo
+
+  loo_summary <- loo_summary %>%
+    bind_rows(data.frame(
+      Expert_Excluded  = expert,
+      Passed_CR        = ifelse(passed_cr, "PASS", "FAIL"),
+      LOB_Spearman_rho = as.numeric(LOB_cor$estimate),
+      LOB_p_value      = as.numeric(LOB_cor$p.value),
+      LOB_Significant  = ifelse(LOB_cor$p.value < 0.05, "YES", "NO"),
+      CRE_Spearman_rho = as.numeric(CRE_cor$estimate),
+      CRE_p_value      = as.numeric(CRE_cor$p.value),
+      CRE_Significant  = ifelse(CRE_cor$p.value < 0.05, "YES", "NO"),
+      stringsAsFactors = FALSE
+    ))
+}
+
+# 
+# 
+# # ── STEP 2: Baseline Rankings ────────────────────────────────
+# cat("══════════════════════════════════════════════════════════\n")
+# cat("  STEP 2: Baseline Rankings (All 8 Experts)\n")
+# cat("══════════════════════════════════════════════════════════\n")
+# 
+# calculate_owf_scores <- function(criteria_df, weights) {
+#   criteria_df %>%
+#     tidyr::replace_na(list(
+#       Age_std = 0,
+#       Foundation_std = 0,
+#       DevExp_std = 0,
+#       Species_std = 0,
+#       Port_std = 0,
+#       Hotspot_std = 0
+#     )) %>%
+#     mutate(
+#       Score =
+#         Age_std        * weights[["Age_OWF"]] +
+#         Foundation_std * weights[["Foundation_Type"]] +
+#         DevExp_std     * weights[["Developer_Experience"]] +
+#         Species_std    * weights[["Species_Prevalence"]] +
+#         Port_std       * weights[["Distance_Port"]] +
+#         Hotspot_std    * weights[["Distance_Hotspot"]]
+#     ) %>%
+#     arrange(desc(Score)) %>%
+#     mutate(Rank = row_number())
+# }
+# 
+# # Baseline
+# LOB_baseline <- calculate_owf_scores(LOB_full, ahp_weights)
+# CRE_baseline <- calculate_owf_scores(CRE_full, ahp_weights)
+# 
+# # Save
+# write.csv(LOB_baseline, file.path(out_dir, "LOB_baseline.csv"), row.names = FALSE)
+# write.csv(CRE_baseline, file.path(out_dir, "CRE_baseline.csv"), row.names = FALSE)
+# 
+# # Preview
+# cat("\n── LOB Top 10 ──\n")
+# print(LOB_baseline %>% select(Rank, WindfarmID, Score) %>% head(10), digits = 4)
+# 
+# cat("\n── CRE Top 10 ──\n")
+# print(CRE_baseline %>% select(Rank, WindfarmID, Score) %>% head(10), digits = 4)
+# 
+# 
+# # ── STEP 3: Leave-One-Out Analysis ───────────────────────────
+# cat("\n══════════════════════════════════════════════════════════\n")
+# cat("  STEP 3: Leave-One-Out Sensitivity Analysis\n")
+# cat("══════════════════════════════════════════════════════════\n\n")
+# 
+# expert_names <- names(comparison_matrices)
+# 
+# loo_results_LOB <- list()
+# loo_results_CRE <- list()
+# 
+# loo_summary <- data.frame(
+#   Expert_Excluded  = character(),
+#   Passed_CR        = character(),
+#   LOB_Spearman_rho = numeric(),
+#   LOB_p_value      = numeric(),
+#   LOB_Significant  = character(),
+#   CRE_Spearman_rho = numeric(),
+#   CRE_p_value      = numeric(),
+#   CRE_Significant  = character(),
+#   stringsAsFactors = FALSE
+# )
+# 
+# options(scipen = 999)
+# 
+# for (expert in expert_names) {
+#   
+#   cat(sprintf("── Excluding %s ──\n", expert))
+#   
+#   loo_weights <- compute_loo_weights(comparison_matrices, expert)
+#   
+#   passed_cr <- loo_weights$CR < 0.10
+#   
+#   LOB_loo <- calculate_owf_scores(LOB_full, loo_weights$weights)
+#   CRE_loo <- calculate_owf_scores(CRE_full, loo_weights$weights)
+#   
+#   # Align ranks
+#   LOB_joined <- LOB_baseline %>%
+#     select(WindfarmID, Rank_base = Rank) %>%
+#     inner_join(
+#       LOB_loo %>% select(WindfarmID, Rank_loo = Rank),
+#       by = "WindfarmID"
+#     )
+#   
+#   CRE_joined <- CRE_baseline %>%
+#     select(WindfarmID, Rank_base = Rank) %>%
+#     inner_join(
+#       CRE_loo %>% select(WindfarmID, Rank_loo = Rank),
+#       by = "WindfarmID"
+#     )
+#   
+#   # Correlation
+#   LOB_cor <- cor.test(LOB_joined$Rank_base, LOB_joined$Rank_loo,
+#                       method = "spearman", exact = FALSE)
+#   
+#   CRE_cor <- cor.test(CRE_joined$Rank_base, CRE_joined$Rank_loo,
+#                       method = "spearman", exact = FALSE)
+#   
+#   # Store
+#   loo_results_LOB[[expert]] <- LOB_loo
+#   loo_results_CRE[[expert]] <- CRE_loo
+#   
+#     loo_summary <- loo_summary %>%
+#       bind_rows(data.frame(
+#         Expert_Excluded  = expert,
+#         Passed_CR        = ifelse(passed_cr, "PASS", "FAIL"),
+#         LOB_Spearman_rho = as.numeric(LOB_cor$estimate),
+#         LOB_p_value      = as.numeric(LOB_cor$p.value),
+#         LOB_Significant  = ifelse(LOB_cor$p.value < 0.05, "YES", "NO"),
+#         CRE_Spearman_rho = as.numeric(CRE_cor$estimate),
+#         CRE_p_value      = as.numeric(CRE_cor$p.value),
+#         CRE_Significant  = ifelse(CRE_cor$p.value < 0.05, "YES", "NO"),
+#         stringsAsFactors = FALSE
+#       ))
+#   
+#   cat(sprintf("  LOB ρ: %.4f | CRE ρ: %.4f\n\n",
+#               LOB_cor$estimate, CRE_cor$estimate))
+# }
+# 
+# 
+# # ── STEP 4: Summary ──────────────────────────────────────────
+# loo_summary <- loo_summary %>%
+#   mutate(
+#     LOB_Material_Impact = ifelse(LOB_Spearman_rho < 0.90 | LOB_p_value >= 0.05, "YES", "NO"),
+#     CRE_Material_Impact = ifelse(CRE_Spearman_rho < 0.90 | CRE_p_value >= 0.05, "YES", "NO")
+#   ) %>%
+#   arrange(LOB_Spearman_rho)
+# 
+# 
+# print(loo_summary, digits = 3)
+# 
+# 
+# 
+# 
+
+
+# ── STEP 4: Summary Statistics ───────────────────────────────── ####
+cat("══════════════════════════════════════════════════════════\n")
+cat("  STEP 4: LOO Sensitivity Summary\n")
+cat("══════════════════════════════════════════════════════════\n\n")
+
+loo_summary <- loo_summary %>%
+  mutate(
+    # Material impact if: low correlation OR not significant
+    LOB_Material_Impact = ifelse(
+      LOB_Spearman_rho < 0.90 | LOB_p_value >= 0.05, 
+      "YES", 
+      "NO"
+    ),
+    CRE_Material_Impact = ifelse(
+      CRE_Spearman_rho < 0.90 | CRE_p_value >= 0.05, 
+      "YES", 
+      "NO"
+    )
+  ) %>%
+  arrange(LOB_Spearman_rho)
+
+print(loo_summary, row.names = FALSE, digits = 3)
+
+# Highlight failed consistency experts
+cat("\n── Experts Who Failed CR < 0.10 ──\n")
+failed_experts <- loo_summary %>% filter(Passed_CR == "FAIL")
+print(failed_experts %>% 
+        dplyr::select(Expert_Excluded, LOB_Spearman_rho, LOB_p_value, 
+                      CRE_Spearman_rho, CRE_p_value),
+      row.names = FALSE, digits = 3)
+
+cat("\n── Experts with Material Impact (ρ < 0.90 OR p ≥ 0.05) ──\n")
+material_impact <- loo_summary %>% 
+  filter(LOB_Material_Impact == "YES" | CRE_Material_Impact == "YES")
+if (nrow(material_impact) > 0) {
+  print(material_impact %>% 
+          dplyr::select(Expert_Excluded, Passed_CR, 
+                        LOB_Spearman_rho, LOB_p_value, LOB_Material_Impact,
+                        CRE_Spearman_rho, CRE_p_value, CRE_Material_Impact),
+        row.names = FALSE, digits = 3)
+} else {
+  cat("  None — all experts show ρ > 0.90 AND p < 0.05\n")
+}
+
+
+
+# ── STEP 5: Rank Changes Analysis ───────────────────────────── ####
+cat("\n══════════════════════════════════════════════════════════\n")
+cat("  STEP 5: Maximum Rank Changes per Expert Exclusion\n")
+cat("══════════════════════════════════════════════════════════\n\n")
+
+rank_changes <- data.frame(
+  Expert_Excluded = character(),
+  LOB_Max_Rank_Change = integer(),
+  LOB_Affected_OWF = character(),
+  CRE_Max_Rank_Change = integer(),
+  CRE_Affected_OWF = character(),
+  stringsAsFactors = FALSE
+)
+
+for (expert in expert_names) {
+  
+  # LOB rank changes
+  LOB_change <- LOB_baseline %>%
+    dplyr::select(WindfarmID, Rank_Baseline = Rank) %>%
+    left_join(
+      loo_results_LOB[[expert]] %>% 
+        dplyr::select(WindfarmID, Rank_LOO = Rank),
+      by = "WindfarmID"
+    ) %>%
+    mutate(Rank_Diff = abs(Rank_Baseline - Rank_LOO)) %>%
+    arrange(desc(Rank_Diff))
+  
+  # CRE rank changes
+  CRE_change <- CRE_baseline %>%
+    dplyr::select(WindfarmID, Rank_Baseline = Rank) %>%
+    left_join(
+      loo_results_CRE[[expert]] %>% 
+        dplyr::select(WindfarmID, Rank_LOO = Rank),
+      by = "WindfarmID"
+    ) %>%
+    mutate(Rank_Diff = abs(Rank_Baseline - Rank_LOO)) %>%
+    arrange(desc(Rank_Diff))
+  
+  rank_changes <- rank_changes %>%
+    bind_rows(data.frame(
+      Expert_Excluded     = expert,
+      LOB_Max_Rank_Change = LOB_change$Rank_Diff[1],
+      LOB_Affected_OWF    = LOB_change$WindfarmID[1],
+      CRE_Max_Rank_Change = CRE_change$Rank_Diff[1],
+      CRE_Affected_OWF    = CRE_change$WindfarmID[1]
+    ))
+}
+
+rank_changes <- rank_changes %>%
+  left_join(loo_summary %>% dplyr::select(Expert_Excluded, Passed_CR),
+            by = "Expert_Excluded") %>%
+  arrange(desc(LOB_Max_Rank_Change))
+
+print(rank_changes, row.names = FALSE)
+
+# ── STEP 6: Visualization ────────────────────────────────────── ####
+cat("\n══════════════════════════════════════════════════════════\n")
+cat("  STEP 6: Creating Visualizations\n")
+cat("══════════════════════════════════════════════════════════\n")
+
+# Plot 1: Spearman correlation heatmap
+loo_plot_data <- loo_summary %>%
+  tidyr::pivot_longer(
+    cols = c(LOB_Spearman_rho, CRE_Spearman_rho),
+    names_to = "Species",
+    values_to = "Spearman_rho"
+  ) %>%
+  mutate(
+    Species = ifelse(Species == "LOB_Spearman_rho", "European lobster", "Brown Crab"),
+    Expert_Excluded = factor(Expert_Excluded, 
+                             levels = expert_names)
+  )
+
+p1 <- ggplot(loo_plot_data, 
+             aes(x = Species, y = Expert_Excluded, fill = Spearman_rho)) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(aes(label = sprintf("%.3f", Spearman_rho)), 
+            size = 3.5, fontface = "bold") +
+  scale_fill_gradient2(
+    low      = "#d7191c",
+    mid      = "#ffffbf", 
+    high     = "#2c7bb6",
+    midpoint = 0.90,
+    limits   = c(0.80, 1.00),
+    name     = "Spearman ρ",
+    breaks   = c(0.80, 0.85, 0.90, 0.95, 1.00)
+  ) +
+  geom_hline(yintercept = c(3.5, 6.5, 8.5), 
+             linetype = "dashed", color = "red", alpha = 0.5) +
+  labs(
+#    title    = "LOO Sensitivity Analysis: Impact on OWF Rankings",
+    #subtitle = "ρ < 0.90 indicates material impact | Red lines = experts who failed CR < 0.10",
+    x        = NULL,
+    y        = "Expert Excluded"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid       = element_blank(),
+    plot.title       = element_text(face = "bold", size = 12),
+    plot.subtitle    = element_text(size = 11, color = "grey40"),
+    legend.position  = "right",
+    axis.text.x      = element_text(face = "bold")
+  )
+
+ggsave(
+  file.path(out_dir, "LOO_spearman_heatmap.png"),
+  plot = p1, width = 8, height = 6, dpi = 1000, bg = "white"
+)
+
+# Plot 2: Maximum rank change per expert
+rank_plot_data <- rank_changes %>%
+  tidyr::pivot_longer(
+    cols = c(LOB_Max_Rank_Change, CRE_Max_Rank_Change),
+    names_to = "Species",
+    values_to = "Max_Rank_Change"
+  ) %>%
+  mutate(
+    Species = ifelse(Species == "LOB_Max_Rank_Change", "European Lobster", "Brown Crab"),
+    Expert_Excluded = factor(Expert_Excluded, levels = expert_names),
+    Failed = Passed_CR == "FAIL"
+  )
+
+p2 <- ggplot(rank_plot_data, 
+             aes(x = Expert_Excluded, y = Max_Rank_Change, fill = Failed)) +
+  geom_col() +
+  facet_wrap(~ Species, ncol = 1) +
+  scale_fill_manual(
+    values = c("TRUE" = "#d7191c", "FALSE" = "#2c7bb6"),
+    name   = "Failed CR < 0.10",
+    labels = c("FALSE" = "No", "TRUE" = "Yes")
+  ) +
+  labs(
+#    title    = "Maximum OWF Rank Change When Expert Excluded",
+    #subtitle = "Larger changes indicate higher expert influence on rankings",
+    x        = "Expert Excluded",
+    y        = "Maximum Rank Change"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title    = element_text(face = "bold", size = 12),
+    plot.subtitle = element_text(size = 11, color = "grey40"),
+    axis.text.x   = element_text(angle = 45, hjust = 1),
+    legend.position = "bottom"
+  )
+
+ggsave(
+  file.path(out_dir, "LOO_rank_changes.png"),
+  plot = p2, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+cat(sprintf("  Saved: %s/LOO_spearman_heatmap.png\n", out_dir))
+cat(sprintf("  Saved: %s/LOO_rank_changes.png\n", out_dir))
+
+
+library(patchwork)
+
+sensitivity_plot <- (p1 + p2)
+
+ggsave(
+  file.path(out_dir, "sensitivity_plot.png"),
+  plot = sensitivity_plot,
+  width = 15, height = 7, dpi = 1000, bg = "white"
+)
+
+# ── STEP 7: Save to Excel ────────────────────────────────────── ####
+cat("\n══════════════════════════════════════════════════════════\n")
+cat("  STEP 7: Saving Results to Excel\n")
+cat("══════════════════════════════════════════════════════════\n")
+
+wb <- createWorkbook()
+
+# Sheet 1: LOB Baseline Rankings
+addWorksheet(wb, "LOB_Baseline")
+writeData(wb, "LOB_Baseline", 
+          LOB_baseline %>% dplyr::select(Rank, WindfarmID, Score, 
+                                         Age_std, Foundation_std, DevExp_std,
+                                         Species_std, Port_std, Hotspot_std))
+
+# Sheet 2: CRE Baseline Rankings
+addWorksheet(wb, "CRE_Baseline")
+writeData(wb, "CRE_Baseline", 
+          CRE_baseline %>% dplyr::select(Rank, WindfarmID, Score,
+                                         Age_std, Foundation_std, DevExp_std,
+                                         Species_std, Port_std, Hotspot_std))
+
+# Sheet 3: LOO Summary
+addWorksheet(wb, "LOO_Summary")
+writeData(wb, "LOO_Summary", loo_summary)
+
+# Conditional formatting for LOO Summary
+high_style <- createStyle(fgFill = "#2c7bb6", fontColour = "white")
+low_style  <- createStyle(fgFill = "#d7191c", fontColour = "white")
+
+for (i in seq_len(nrow(loo_summary))) {
+  # LOB column
+  if (loo_summary$LOB_Spearman_rho[i] >= 0.90) {
+    addStyle(wb, "LOO_Summary", high_style, 
+             rows = i + 1, cols = 3, stack = TRUE)
+  } else {
+    addStyle(wb, "LOO_Summary", low_style, 
+             rows = i + 1, cols = 3, stack = TRUE)
+  }
+  
+  # CRE column
+  if (loo_summary$CRE_Spearman_rho[i] >= 0.90) {
+    addStyle(wb, "LOO_Summary", high_style, 
+             rows = i + 1, cols = 5, stack = TRUE)
+  } else {
+    addStyle(wb, "LOO_Summary", low_style, 
+             rows = i + 1, cols = 5, stack = TRUE)
+  }
+}
+
+# Sheet 4: Rank Changes
+addWorksheet(wb, "Rank_Changes")
+writeData(wb, "Rank_Changes", rank_changes)
+
+# Sheet 5: LOB All Rankings (baseline + all LOO)
+LOB_all_ranks <- LOB_baseline %>%
+  dplyr::select(WindfarmID, Baseline_Rank = Rank, Baseline_Score = Score)
+
+for (expert in expert_names) {
+  loo_data <- loo_results_LOB[[expert]] %>%
+    dplyr::select(WindfarmID, Rank, Score)
+  colnames(loo_data)[2:3] <- paste0(c("Rank_", "Score_"), 
+                                    gsub("expert", "Ex", expert))
+  LOB_all_ranks <- LOB_all_ranks %>%
+    left_join(loo_data, by = "WindfarmID")
+}
+
+addWorksheet(wb, "LOB_All_Rankings")
+writeData(wb, "LOB_All_Rankings", LOB_all_ranks)
+
+# Sheet 6: CRE All Rankings (baseline + all LOO)
+CRE_all_ranks <- CRE_baseline %>%
+  dplyr::select(WindfarmID, Baseline_Rank = Rank, Baseline_Score = Score)
+
+for (expert in expert_names) {
+  loo_data <- loo_results_CRE[[expert]] %>%
+    dplyr::select(WindfarmID, Rank, Score)
+  colnames(loo_data)[2:3] <- paste0(c("Rank_", "Score_"), 
+                                    gsub("expert", "Ex", expert))
+  CRE_all_ranks <- CRE_all_ranks %>%
+    left_join(loo_data, by = "WindfarmID")
+}
+
+addWorksheet(wb, "CRE_All_Rankings")
+writeData(wb, "CRE_All_Rankings", CRE_all_ranks)
+
+# Save workbook
+xlsx_path <- file.path(out_dir, "OWF_Rankings_LOO_Analysis.xlsx")
+saveWorkbook(wb, xlsx_path, overwrite = TRUE)
+
+cat(sprintf("  Saved: %s\n", xlsx_path))
+
+# ── STEP 8: Final Summary Report ─────────────────────────────── ####
+cat("\n══════════════════════════════════════════════════════════\n")
+cat("  FINAL SUMMARY\n")
+cat("══════════════════════════════════════════════════════════\n\n")
+
+cat("── AHP Weights (All 8 Experts) ──\n")
+print(round(ahp_weights, 4))
+
+cat("\n── LOB (Lobster) Rankings ──\n")
+cat(sprintf("  Top OWF: %s (Score: %.4f)\n", 
+            LOB_baseline$WindfarmID[1], LOB_baseline$Score[1]))
+cat(sprintf("  Range: %.4f – %.4f\n", 
+            min(LOB_baseline$Score), max(LOB_baseline$Score)))
+
+cat("\n── CRE (Brown Crab) Rankings ──\n")
+cat(sprintf("  Top OWF: %s (Score: %.4f)\n", 
+            CRE_baseline$WindfarmID[1], CRE_baseline$Score[1]))
+cat(sprintf("  Range: %.4f – %.4f\n", 
+            min(CRE_baseline$Score), max(CRE_baseline$Score)))
+
+cat("\n── LOO Sensitivity Analysis ──\n")
+cat(sprintf("  Spearman ρ range (LOB): %.4f – %.4f\n",
+            min(loo_summary$LOB_Spearman_rho),
+            max(loo_summary$LOB_Spearman_rho)))
+cat(sprintf("  Spearman ρ range (CRE): %.4f – %.4f\n",
+            min(loo_summary$CRE_Spearman_rho),
+            max(loo_summary$CRE_Spearman_rho)))
+
+cat(sprintf("\n  Experts with material impact (ρ < 0.90): %d / %d\n",
+            sum(loo_summary$LOB_Material_Impact == "YES" | 
+                  loo_summary$CRE_Material_Impact == "YES"),
+            n_experts))
+
+cat("\n── Expert Consistency Check ──\n")
+cat(sprintf("  Passed CR < 0.10: %d / %d\n",
+            sum(loo_summary$Passed_CR == "PASS"), n_experts))
+cat(sprintf("  Failed: %s\n", 
+            paste(loo_summary$Expert_Excluded[loo_summary$Passed_CR == "FAIL"],
+                  collapse = ", ")))
+
+cat("\n── Conclusion ──\n")
+if (all(loo_summary$LOB_Spearman_rho > 0.90 & 
+        loo_summary$CRE_Spearman_rho > 0.90)) {
+  cat("  All LOO scenarios show ρ > 0.90: rankings are ROBUST.\n")
+  cat("  Expert judgements converge — no single expert dominates.\n")
+  cat("  Even experts who failed CR < 0.10 do not materially affect results.\n")
+} else {
+  cat("  Some LOO scenarios show ρ < 0.90: rankings show SENSITIVITY.\n")
+  cat("  Specific expert(s) disproportionately influence OWF rankings.\n")
+  cat("  Consider:\n")
+  cat("    - Re-eliciting judgements from low-ρ experts\n")
+  cat("    - Using median-based aggregation instead of geometric mean\n")
+  cat("    - Reporting rankings as bands (e.g., Tier 1/2/3) vs absolute ranks\n")
+}
+
+cat("\n══════════════════════════════════════════════════════════\n")
+cat("  Analysis Complete\n")
+cat("══════════════════════════════════════════════════════════\n")
+
+
+library(readxl)
+library(classInt)
+
+lob <- read_excel(
+  "C:/Users/Bonsu/Desktop/Resubmission/OWF_Rankings_LOO_Analysis.xlsx", sheet = "LOB_Baseline"
+)
+
+cre <- read_excel(
+  "C:/Users/Bonsu/Desktop/Resubmission/OWF_Rankings_LOO_Analysis.xlsx", sheet = "CRE_Baseline"
+)
+
+
+
+###### GROUP OWF BASED ON RANKINGS #### 
+
+jenks_obj <- classIntervals(lob$Score, n = 3, style = "jenks")
+lob <- lob %>%
+  mutate(
+    Score_class = cut(
+      Score,
+      breaks = jenks_obj$brks,
+      include.lowest = TRUE,
+      labels = c("Low", "Medium", "High")
+    )
+  )
+
+
+jenks_obj <- classIntervals(cre$Score, n = 3, style = "jenks")
+cre <- cre %>%
+  mutate(
+    Score_class = cut(
+      Score,
+      breaks = jenks_obj$brks,
+      include.lowest = TRUE,
+      labels = c("Low", "Medium", "High")
+    )
+  )
+
+
+
+
+
+
+
+
+
+
+
+
+#D...HABITAT TYPES ---- 
+
+gdb_path <- "C:/Users/Bonsu/Desktop/Resubmission/data/EUSeaMap_2023.gdb"
 st_layers(gdb_path)  # Check available layers
 habitat_data1 <- st_read(gdb_path, layer = "EUSeaMap_2023")
 
@@ -1039,8 +2724,8 @@ habitat_area_summary_with_pct <- habitat_area_summary %>%
                                as.numeric(total_area / total_windfarm_area * 100), 
                                NA_real_),
     perc_of_mud_OWF = if_else(type == "mud", 
-                               as.numeric(total_area / total_windfarm_area * 100), 
-                               NA_real_)
+                              as.numeric(total_area / total_windfarm_area * 100), 
+                              NA_real_)
   ) %>%
   ungroup()
 
@@ -1058,7 +2743,7 @@ total_pct <- habitat_area_summary %>%
     perc_of_mud_OWF = (total_mud / total_all) * 100
   )
 #%>%
- # pull(perc_of_sand_OWF)  # to extract just the percentage value
+# pull(perc_of_sand_OWF)  # to extract just the percentage value
 
 
 unique(Foundation_Type$Foundation)
@@ -1091,467 +2776,754 @@ Final_criteria_joined <- Habitat_Type %>%
 
 
 
-  
-
-Criteria_sorted <- Final_criteria_joined %>%
-  dplyr::select(2, 31, 32, 33, 36, 37)
 
 
 
 
-#########################
-# 2: AHP ANALYSIS ----------------------------------------------
 
 
-# Rename columns in species_criteria
-normalized_data <- Criteria_sorted %>%
-  rename(habitat_score = weighted_habitat_score,
-         Distance_Port = NorddeichDist, 
-         Distance_hotspot = distance_to_nearest_hotspot,
-         Age_OWF = Age, 
-         Developer_Experience = Experience,
-         Foundation_Type = FoundationType)
-
-#rearrange columns for match how expert data was collected
-normalized_data <- normalized_data[, c(4, 6, 5, 1, 2, 3)]
 
 
-### normalize data -------------
-# Normalize functions for "higher is better" and "lower is better"
-normalize <- function(x) {
-  return((x - min(x)) / (max(x) - min(x)))
-}
-
-normalize1 <- function(x) {
-  return(1 - (x - min(x)) / (max(x) - min(x)))
-}
-
-# Normalize the respective columns
-normalized_data$habitat_score <- normalize(as.numeric(normalized_data$habitat_score))
-normalized_data$Distance_Port <- normalize1(as.numeric(normalized_data$Distance_Port))
-normalized_data$Distance_hotspot <- normalize1(as.numeric(normalized_data$Distance_hotspot))
-normalized_data$Age_OWF <- normalize (as.numeric(normalized_data$Age_OWF))
-normalized_data$Developer_Experience <- normalize(as.numeric(normalized_data$Developer_Experience))
-normalized_data$Foundation_Type <- normalize(as.numeric(normalized_data$Foundation_Type))
-
-#normalized_data_raw <- normalized_data[, c(1:6)]
-normalized_data_raw <- as.data.frame(lapply(normalized_data, as.numeric))
-
-# Define a function to calculate weighted scores
-calculate_weighted_score <- function(row, weights) {
-  weighted_score <- sum(row * weights)  # Calculate weighted sum
-  return(weighted_score)
-}
 
 
-## Scenario 1: Equal weights -------------
-#### make new table for scenarios 1 -------------
-Scenario_one <- normalized_data_raw
 
-Equalweights_OWF <- data.frame(
-  criterion = c("habitat_score", "Distance_Port", "Distance_hotspot",
-                "Age_OWF", "Developer_Experience", "Foundation_Type"),
-  equalweights = rep(1 / 6, 6)  # Ensure equal weights sum to 1
+
+
+
+
+#E...TRAWL TO POT POTENTIAL ###############
+#STEP 1- SET DATA ------
+AG <- subset(work, !(LE_GEAR %in% c("FPO", "LLS", "GNS", "LHP", "GTR", "FSN", "MIS")))
+unique(AG$FT_REF_uni)
+AG_csq <- left_join(AG, csquare, by = "CSquare")
+AG_csq <- AG_csq %>%
+  mutate(
+    SI_DATE = dmy(SI_DATE),   # Convert SI_DATE to Date format
+    year = year(SI_DATE)      # Extract the year from the date
+  )
+num_years <- length(unique(AG_csq$year))
+
+
+#STEP 2 - CALCULATE RPUE FOR POTS --------
+rpue_pots <- FPO_geom %>%
+  st_drop_geometry() %>%
+  group_by(CSquare) %>%
+  summarise(
+    avg_effort = mean(eff_hrs,   na.rm = TRUE),
+    avg_euro   = mean(rev_euro,  na.rm = TRUE),
+    avg_RPUE   = sum(rev_euro,   na.rm = TRUE) / sum(eff_hrs, na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  left_join(
+    FPO_geom %>%
+      group_by(CSquare) %>%
+      slice(1) %>%
+      dplyr::select(CSquare, geometry),
+    by = "CSquare"
+  ) %>%
+  st_as_sf()
+
+st_write(rpue_pots,
+         file.path(out_dir, "rpue_pots.gpkg"),
+         delete_dsn = TRUE)
+write.csv(st_drop_geometry(rpue_pots),
+          file.path(out_dir, "rpue_pots.csv"),
+          row.names = FALSE)
+
+# ── STEP 3: Gi* spatial weights + statistic ─────────────────── ####
+rpue_pts <- st_centroid(rpue_pots) %>%
+  filter(!is.na(avg_RPUE))
+
+coords_mat <- st_coordinates(rpue_pts)
+nb         <- knn2nb(knearneigh(coords_mat, k = 8))
+nb_listw   <- nb2listw(nb, style = "B", zero.policy = TRUE)
+
+gi_star <- localG(rpue_pts$avg_RPUE, nb_listw, zero.policy = TRUE)
+
+rpue_pts <- rpue_pts %>%
+  mutate(
+    gi_z    = as.numeric(gi_star),
+    gi_pval = 2 * pnorm(-abs(gi_z)),
+    hotspot = case_when(
+      gi_z >  1.96 & gi_pval < 0.05 ~ "High cluster (p<0.05)",
+      gi_z >  1.645                  ~ "High cluster (p<0.10)",
+      gi_z < -1.96 & gi_pval < 0.05 ~ "Cold-Low cluster (p<0.05)",
+      TRUE                           ~ "Not significant"
+    )
+  )
+
+# ── STEP 4: Build hotspot_sf from CSquare polygons ──────────── ####
+# CSquare shapefile provides correct polygon geometry for plotting.
+# Gi* attributes joined by matching CSquare key.
+# Polygons are for VISUALISATION only — not used for distance calculation.
+econ_rpue <- csquare %>%
+  left_join(
+    rpue_pts %>% st_drop_geometry() %>%
+      dplyr::select(CSquare, gi_z, gi_pval, hotspot),
+    by = "CSquare"
+  ) %>%
+  filter(!is.na(hotspot))
+
+# ── STEP 5: Colour scale ────────────────────────────────────── ####
+sig_colours <- c(
+  "High cluster (p<0.05)" = "#d7191c",
+  "High cluster (p<0.10)" = "#fdae61",
+  "Not significant"       = "grey85",
+  "Cold-Low cluster (p<0.05)"  = "#2c7bb6"
 )
 
-# Ensure the weights are numeric
-Equalweights_OWF$equalweights <- as.numeric(Equalweights_OWF$equalweights)
+# ── STEP 6: Plot ────────────────────────────────────────────── ####
+DEEEZ1 <- st_crop(DEEEZ, bbox_3857_1)
 
-# Apply weighted score calculation
-Scenario_one$WeightedScore_Sc1 <- apply(Scenario_one, 1, calculate_weighted_score, 
-                                        weights = Equalweights_OWF$equalweights)
+econ_plot <- ggplot() +
+  geom_sf(data = world_cropped1,
+          fill = "grey80", color = NA, linewidth = 0.3) +
+  geom_sf(data = ocean_cropped1,
+          fill = "aliceblue", color = NA) +
+  geom_sf(data = econ_rpue,
+          aes(fill = hotspot), color = NA) +
+  scale_fill_manual(values   = sig_colours,
+                    name     = "Economically Significant Pot Hotspot (Gi* cluster)",
+                    na.value = "grey90") +
+  geom_sf(data = DEEEZ1,
+          fill = NA, color = "black", linewidth = 0.3) +
+  geom_sf(data = OWFNS,
+          fill = NA, color = "black", alpha = 0.7) +
+  theme_minimal() +
+  theme(
+    legend.position      = c(0.02, 0.02),
+    legend.justification = c(0, 0),
+    legend.background    = element_rect(fill  = alpha("white", 0.7),
+                                        color = NA),
+    legend.text          = element_text(size = 7),
+    legend.title         = element_text(size = 8, face = "bold"),
+    panel.border         = element_rect(fill      = NA,
+                                        color     = "black",
+                                        linewidth = 0.4),
+    panel.grid           = element_blank(),
+    axis.text            = element_blank(),
+    axis.ticks           = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(
+    location    = "tr",
+    which_north = "true",
+    height      = unit(0.5, "cm"),
+    width       = unit(0.5, "cm")
+  )
 
-# Round the weighted scores
-Scenario_one$WeightedScore_Sc1 <- round(Scenario_one$WeightedScore_Sc1, 3)
+ggsave(
+  filename = file.path(out_dir, "econ_rpue_hotspot.png"),
+  plot     = econ_plot,
+  width    = 6.5, height = 7, dpi = 1000, bg = "white"
+)
+cat(sprintf("Saved: %s/econ_rpue_hotspot.png\n", out_dir))
 
-# Rank based on weighted scores (higher scores rank higher)
-Scenario_one$Rank_Sc1 <- rank(-Scenario_one$WeightedScore_Sc1, ties.method = "first")
+# STEP 3- overlapping trawl areas with pot econ rpue
+library(dplyr)
 
-write.csv(Scenario_one, file = "C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/Sc1.csv")
+AG_pot_overlap <- AG_csq %>%
+  filter(CSquare %in% rpue_pts$CSquare)
 
-summary(Scenario_one$WeightedScore_Sc1)
-
-
-
-## 2.2  Scenario 2. Using pairwise comparison -------------
-# CONDUCTING A PAIRWISE COMPARISON OF EXPERT RANKINGS
-
-# Define criteria names
-criteria <- c("Age_OWF", "Foundation_Type", "Developer_Experience", 
-              "habitat_score", "Distance_Port", "Distance_hotspot")
-
-Scenario_two <- normalized_data_raw
-# Suppose your data frame is called df
-#Scenario_two <- Scenario_two[, c(4, 6, 5, 1, 2, 3)]
+unique(AG_pot_overlap$VE_REF)
 
 
-# Define function to create pairwise comparison matrices
-create_comparison_matrix <- function(values) {
-  matrix(values, nrow = 6, byrow = TRUE, dimnames = list(criteria, criteria))
-}
+#FIND THE VESSELS AND THEIR CHARACTERISTICS ############
+## ## ## create a vesselcharacteristics table bz joining all vessels data from FIFA_ACTIV VESSEL REGISTRY DATA
+GR_2023 <- read.csv ("C:/Users/Bonsu/Desktop/Resubmission/data/German fleet register/FIFAAKTIV_2023clean.csv")
+GR_2023 <- GR_2023 %>% rename(VE_REF = eunr)
+GR_2022 <- read.csv ("C:/Users/Bonsu/Desktop/Resubmission/data/German fleet register/final_fifaaktiv_bis_2022_ble.csv")
+GR_2022 <- GR_2022 %>% 
+  rename(VE_REF = eunr) %>%
+  dplyr::select(-gueltig_von, -gueltig_bis)
+GR_2019 <- read.csv ("C:/Users/Bonsu/Desktop/Resubmission/data/German fleet register/final_fifaaktiv_bis_2019_ble.csv")
+GR_2019 <- GR_2019 %>% 
+  rename(VE_REF = eunr) %>%
+  dplyr::select(-gueltig_von, -gueltig_bis)
+GR_2018 <- read.csv ("C:/Users/Bonsu/Desktop/Resubmission/data/German fleet register/final_fifaaktiv_bis_2018_ble.csv")
+GR_2018 <- GR_2018 %>% 
+  rename(VE_REF = eunr) %>%
+  dplyr::select(-gueltig_von, -gueltig_bis)
+GR_2017 <- read.csv ("C:/Users/Bonsu/Desktop/Resubmission/data/German fleet register/final_fifaaktiv_bis_2017_ble.csv")
+GR_2017 <- GR_2017 %>% 
+  rename(VE_REF = eunr) %>%
+  dplyr::select(-gueltig_von, -gueltig_bis)
 
-# Define all expert comparison matrices
-comparison_matrices <- list(
-  expert1 = create_comparison_matrix(c(
-    1, 1/3, 1/4, 1/6, 1/5, 1/3,
-    3, 1,   1/4, 1/6, 1/5, 1/4,
-    4, 4,   1,   1/6, 1/5, 1/2,   
-    6, 6,   6,   1,   2,   4,    
-    5, 5,   5,   1/2, 1,   2,    
-    3, 4,   2,   1/4, 1/2, 1    
-  )),
+
+all_vessels <- bind_rows(GR_2023, GR_2017) %>%
+  distinct(VE_REF, .keep_all = TRUE)  # Keep the first occurrence of each unique VE_REF
+
+
+AGvess <- all_vessels %>%
+  filter(VE_REF %in% AG_pot_overlap$VE_REF)
+
+AGvess <- AGvess %>%
+  filter(
+    VE_REF %in% AGvess$VE_REF,
+    str_starts(VE_REF, "DEU"),
+    luea >= 1800
+  )
+
+
+spec_pings <- AG_csq %>%
+  filter(VE_REF %in% AGvess$VE_REF)
+
+spec_pings <- st_as_sf(spec_pings)
+
+unique(spec_pings$VE_REF)
+
+specsum <- spec_pings %>%
+  group_by(CSquare) %>%
+  summarise(
+    avg_landings = mean(cat_kg,    na.rm = TRUE),
+    avg_effort   = mean(eff_hrs,   na.rm = TRUE),
+    lpue     = sum(cat_kg,     na.rm = TRUE) / sum(eff_hrs,   na.rm = TRUE),  # landings per unit effort
+    rpue         = sum(rev_euro,   na.rm = TRUE) / sum(cat_kg,    na.rm = TRUE),  # revenue per unit landings
+    count_pings  = n(),
+    geometry     = st_union(geometry)
+  ) %>%
+  st_as_sf() %>%
+  ungroup()
+
+print(specsum)
+
+
+hotspot_csq <- econ_rpue %>%
+  dplyr::filter(hotspot %in% c("High cluster (p<0.05)", 
+                               "High cluster (p<0.10)"))
+
+
+geom_sf(data = hotspot_csq,
+        fill = NA,
+        color = "black",
+        linewidth = 0.4)
+
+
+bbox_ocean <- sf::st_bbox(ocean_cropped)
+
+trawl_effort_plot <- ggplot() +
+  geom_sf(data = world_cropped,
+          fill = "grey80", color = NA, linewidth = 0.3) +
+  geom_sf(data = ocean_cropped,
+          fill = "aliceblue", color = NA) +
+  geom_sf(data = specsum,
+          aes(fill = avg_effort), color = NA) +
+  scale_fill_viridis_c(
+    option = "E", 
+    direction = -1,
+    name     = "Trawl avg effort (hours)") +
+  # Main fill
+  geom_sf(data = specsum,
+          aes(fill = avg_effort), color = NA) +
   
-  expert2 = create_comparison_matrix(c(
-    1,   2,   3, 1/8, 1/7, 1/8,
-    1/2, 1,   1, 1/8, 1/8, 1/7,
-    1/3, 1/3, 1, 1/9, 1/7, 1/6,
-    8,   8,   9, 1,   3,   5,   
-    7,   8,   7, 1/3, 1,   4,  
-    8,   7,   6, 1/5, 1/4, 1   
-  )),
-  
-  expert3 = create_comparison_matrix(c(
-    1,   2,   1/3, 1/7, 1/6, 1/4,  
-    1/2, 1,   3,   1/7, 1/8, 1/4,
-    1/3, 1/3, 1,   1/7, 1/7, 1/4,   
-    7,   7,   7,   1,   4,   6,   
-    6,   8,   7,   1/4, 1,   4,    
-    4,   4,   4,   1/6, 1/4, 1   
-  )),
-  
-  expert4 = create_comparison_matrix(c(
-    1,   2,   1/4, 1/6, 1/3, 1/2,
-    1/2, 1,   1/4, 1/6, 1/3, 1/2,
-    4,   4,   1,   1/3, 2,   4,   
-    6,   6,   3,   1,   2,   2,    
-    3,   3,   1/2, 1/2, 1,   4,   
-    2,   2,   1/4, 1/2, 1/4, 1   
-  )),
-  
-  expert5 = create_comparison_matrix(c(
-    1,   1/4, 8,   3,   3,   3,
-    4,   1,   8,   3,   2,   8,
-    1/8, 1/8, 1,   1/4, 1/6, 1/3,
-    1/3, 1/3, 4,   1,   1,   1,
-    1/3, 1/2, 6,   1,   1,   7,
-    1/3, 1/8, 3,   1,   1/7, 1
-  )),
-  
-  expert6 = create_comparison_matrix(c(
-    1, 1/6, 6, 1/8, 1/9, 1/7,
-    6, 1, 6, 1/5, 1/8, 1/9,
-    1/6, 1/6, 1, 1/9, 1/9, 1/9,
-    8, 5, 9, 1, 1/2, 1/2,
-    9, 8, 9, 1, 1/2, 1/2,
-    7, 9, 9, 2, 1/3, 1
-  )),
-  
-  expert7 = create_comparison_matrix(c(
-    1, 1/2, 1/6, 1/7, 1/5, 1/7,
-    2, 1, 1/4, 1/3, 1/3, 1/3,
-    6, 6, 1, 1/2, 1, 2,
-    7, 3, 2, 1, 3, 6,
-    5, 3, 1, 1/3, 1, 2,
-    7, 3, 1/2, 1/6, 1/2, 1
-  ))
+  # 🔥 Hotspot outlines (from econ_rpue)
+  geom_sf(data = econ_rpue %>%
+            dplyr::filter(hotspot %in% c("High cluster (p<0.05)", 
+                                         "High cluster (p<0.10)")),
+          aes(color = "High pot RPUE cluster"),
+          fill = NA,
+          linewidth = 0.4) +
+  geom_sf(data = DEEEZ,
+          fill = NA, color = "black", linewidth = 0.3) +
+  geom_sf(data = OWFNS,
+          fill = NA, color = "black", alpha = 0.7) +
+  theme_minimal() +
+  theme(
+    legend.position      = c(0.02, 0.02),
+    legend.justification = c(0, 0),
+    legend.background    = element_rect(fill  = alpha("white", 0.7),
+                                        color = NA),
+    legend.text          = element_text(size = 7),
+    legend.title         = element_text(size = 8, face = "bold"),
+    panel.border         = element_rect(fill      = NA,
+                                        color     = "black",
+                                        linewidth = 0.4),
+    panel.grid           = element_blank(),
+    axis.text            = element_blank(),
+    axis.ticks           = element_blank()
+  ) +
+  coord_sf(
+    xlim = c(bbox_ocean["xmin"], bbox_ocean["xmax"]),
+    ylim = c(bbox_ocean["ymin"], bbox_ocean["ymax"]),
+    expand = FALSE
+  ) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(
+    location    = "tr",
+    which_north = "true",
+    height      = unit(0.5, "cm"),
+    width       = unit(0.5, "cm")
+  )
+
+ggsave(
+  filename = file.path(out_dir, "trawl_effort_plot.png"),
+  plot     = trawl_effort_plot,
+  width    = 6.5, height = 7, dpi = 1000, bg = "white"
 )
 
-# Normalize the matrix function
-normalize_matrix <- function(matrix) {
-  column_sums <- colSums(matrix)
-  sweep(matrix, 2, column_sums, FUN = "/")
-}
 
-# Calculate priority vector function
-priority_vector <- function(normalized_matrix) {
-  rowMeans(normalized_matrix)
-}
-
-# Process each expert's comparison matrix
-priority_vectors <- lapply(comparison_matrices, function(matrix) {
-  normalized <- normalize_matrix(matrix)
-  priority_vector(normalized)
-})
-
-# Convert list of priority vectors to a data frame
-priority_vectors_df <- as.data.frame(do.call(cbind, priority_vectors))
-priority_vectors_df <- round(priority_vectors_df, 3)
-
-# Calculate the final priority vector by averaging all expert weights
-final_priority_vector <- rowMeans(priority_vectors_df)
-final_priority_vector <- round(final_priority_vector, 3)
-final_priority_vector <- as.numeric(final_priority_vector)
-as.data.table(final_priority_vector)
+pot_trawl <- econ_plot + trawl_effort_plot
 
 
-# Ensure the weighted scores are correctly assigned to Scenario_two
-Scenario_two$WeightedScore_Sc2 <- apply(Scenario_two, 1, calculate_weighted_score, weights = final_priority_vector)
-
-
-
-# Round the weighted scores to three decimal places
-Scenario_two$WeightedScore_Sc2 <- round(Scenario_two$WeightedScore_Sc2, 3)
-
-# Rank based on weighted scores (higher scores rank higher)
-Scenario_two$Rank_Sc2 <- rank(-Scenario_two$WeightedScore_Sc2, ties.method = "first")
-
-# Verify the range of WeightedScore_Sc2 in Scenario_two, not normalized_data
-summary(Scenario_two$WeightedScore_Sc2)
-
-write.csv(Scenario_two, file = "C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/Sc2.csv")
-
-
-#######################################
-weighted_contributions <- sweep(normalized_data_raw[, names(weights)], 2, weights, FUN = "*")
-
-
-####load to continue skip steps above -----
-Scenario_two <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/Sc2.csv")
-Scenario_one <- read.csv("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/Sc1.csv")
-
-
-#### plot of both scenarios ---------
-OWFNS_geometry <- OWFNS %>% dplyr::select(Name, geometry, WindfarmId)  # Keep only Name & geometry
-OWFNS_geometry <- OWFNS_geometry[OWFNS_geometry$WindfarmId != "DE77", ]
-scebario1_plot <- cbind(Scenario_one, OWFNS_geometry)
-scebario1_plot <- st_as_sf(scebario1_plot)
-
-scebario2_plot <- cbind(Scenario_two, OWFNS_geometry)
-scebario2_plot <- st_as_sf(scebario2_plot)
-
-#st_write(scebario1_plot, "C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/From R/excel outputs/scebario1_plot.csv")
-st_write(scebario2_plot, "C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/From R/excel outputs/scebario2_plot.csv")
+ggsave(
+  file.path(out_dir, "pot_trawl.png"),
+  plot = pot_trawl, width = 10, height = 6, dpi = 1000, bg = "white"
+)
 
 
 
 
-library(ggplot2)
-library(ggrepel)
-library(sf)
-library(viridis)
 
-Equal <- ggplot() +
-  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +  
-  geom_sf(
-    data = scebario1_plot %>% 
-      mutate(FillColor = ifelse(WeightedScore_Sc1 >= 0.565 & WeightedScore_Sc1 <= 0.833, WeightedScore_Sc1, NA)), 
-    aes(fill = FillColor), color = "black"
-  ) +  
-  scale_fill_viridis_c(option = "E", direction = 1, limits = c(0.565, 0.833), na.value = NA) +
-  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +  
-  geom_sf(data = world_cropped1, fill = "grey70", color = NA, size = 0.5) +
-  geom_sf(data = DEEEZ1, fill = NA, color = "black", alpha = 0.5) +  # EEZ layer
-  labs(fill = "Weight") +
-  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +  
-  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +  
-  # Labels for Sylt and Borkum
-  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), 
-               color = "black", size = 2, nudge_y = 0.1) +
-  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), 
-               color = "black", size = 2, nudge_y = 0.1) +
-  geom_text_repel(
-    data = scebario1_plot, 
-    aes(geometry = geometry, label = WindfarmId),  # Label wind farms
-    stat = "sf_coordinates",
-    size = 2, color = "black",
-    nudge_y = 0.1,
-    max.overlaps = 100
-  ) +
+
+
+##plaicebox-----------------
+AGplaice <- AGvess %>%
+  filter(
+    VE_REF %in% AGvess$VE_REF,
+    str_starts(VE_REF, "DEU"),
+    kw <= 221
+  )
+
+
+plaice_pings <- AG_csq %>%
+  filter(VE_REF %in% AGplaice$VE_REF)
+
+plaice_pings <- st_as_sf(plaice_pings)
+
+unique(plaice_pings$VE_REF)
+
+plaicesum <- plaice_pings %>%
+  group_by(CSquare) %>%
+  summarise(
+    avg_landings = mean(cat_kg,    na.rm = TRUE),
+    avg_effort   = mean(eff_hrs,   na.rm = TRUE),
+    lpue     = sum(cat_kg,     na.rm = TRUE) / sum(eff_hrs,   na.rm = TRUE),  # landings per unit effort
+    rpue         = sum(rev_euro,   na.rm = TRUE) / sum(cat_kg,    na.rm = TRUE),  # revenue per unit landings
+    count_pings  = n(),
+    geometry     = st_union(geometry)
+  ) %>%
+  st_as_sf() %>%
+  ungroup()
+
+print(plaicesum)
+
+
+hotspot_csq <- econ_rpue %>%
+  dplyr::filter(hotspot %in% c("High cluster (p<0.05)", 
+                               "High cluster (p<0.10)"))
+
+
+geom_sf(data = hotspot_csq,
+        fill = NA,
+        color = "black",
+        linewidth = 0.4)
+
+
+bbox_ocean <- sf::st_bbox(ocean_cropped)
+
+plaice_effort_plot <- ggplot() +
+  geom_sf(data = world_cropped,
+          fill = "grey80", color = NA, linewidth = 0.3) +
+  geom_sf(data = ocean_cropped,
+          fill = "aliceblue", color = NA) +
+  geom_sf(data = plaicesum,
+          aes(fill = avg_effort), color = NA) +
+  scale_fill_viridis_c(
+    option = "E", 
+    direction = -1,
+    name     = "Trawl avg effort (hours)") +
+  # Main fill
+  geom_sf(data = plaicesum,
+          aes(fill = avg_effort), color = NA) +
+  
+  # 🔥 Hotspot outlines (from econ_rpue)
+  geom_sf(data = econ_rpue %>%
+            dplyr::filter(hotspot %in% c("High cluster (p<0.05)", 
+                                         "High cluster (p<0.10)")),
+          aes(color = "High pot RPUE cluster"),
+          fill = NA,
+          linewidth = 0.4) +
+  geom_sf(data = DEEEZ,
+          fill = NA, color = "black", linewidth = 0.3) +
+  geom_sf(data = OWFNS,
+          fill = NA, color = "black", alpha = 0.7) +
   theme_minimal() +
   theme(
-    legend.position = c(0.01, 0.01),   # bottom-left inside plot area
+    legend.position      = c(0.02, 0.02),
     legend.justification = c(0, 0),
-    legend.background = element_rect(fill = alpha("white", 0.6), color = NA), # remove border
-    legend.text = element_text(size = 8),
-    legend.key.size = unit(0.5, "cm"),  
-    legend.key.height = unit(0.5, "cm"),  
-    legend.key.width = unit(0.5, "cm"),
-    legend.title = element_text(size = 8, face = "bold"),
-    plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
-    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),  
-    panel.grid = element_blank(),
-    axis.text = element_blank(),
-    axis.ticks = element_blank()
+    legend.background    = element_rect(fill  = alpha("white", 0.7),
+                                        color = NA),
+    legend.text          = element_text(size = 7),
+    legend.title         = element_text(size = 8, face = "bold"),
+    panel.border         = element_rect(fill      = NA,
+                                        color     = "black",
+                                        linewidth = 0.4),
+    panel.grid           = element_blank(),
+    axis.text            = element_blank(),
+    axis.ticks           = element_blank()
   ) +
-  coord_sf(expand = FALSE) +
-  annotation_scale(location = "br", width_hint = 0.15) +  
-  annotation_north_arrow(location = "tr", which_north = "true", 
-                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
-
-ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/equal.png", 
-       plot = last_plot(), dpi = 1000, bg = "white")
-
-
-
-Expert <- ggplot() +
-  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA,  alpha = 2) +  
-  geom_sf(data = scebario2_plot %>% 
-            mutate(FillColor = ifelse(WeightedScore_Sc2 >= 0.626 & WeightedScore_Sc2 <= 0.840, WeightedScore_Sc2, NA)), 
-          aes(fill = FillColor), color = "black") +  
-  scale_fill_viridis_c(option = "E", direction = 1, limits = c(0.626, 0.840), na.value = NA) +
-  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +  
-  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +  
-  geom_sf(data = world_cropped1, fill = "grey70", color = "NA", size = 0.5) +
-  geom_sf(data = DEEEZ1, fill = NA, color = "black", alpha = 0.5) +  # EEZ layer
-  labs(fill = "Weight") +
-  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +  
-  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +  
-  # Labels for Sylt and Borkum
-  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), 
-               color = "black", size = 2, nudge_y = 0.1) +
-  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), 
-               color = "black", size = 2, nudge_y = 0.1) +
-  geom_text_repel(
-    data = scebario1_plot, 
-    aes(geometry = geometry, label = WindfarmId),  # Label wind farms
-    stat = "sf_coordinates",
-    size = 2, color = "black",
-    nudge_y = 0.1,
-    max.overlaps = 100
+  coord_sf(
+    xlim = c(bbox_ocean["xmin"], bbox_ocean["xmax"]),
+    ylim = c(bbox_ocean["ymin"], bbox_ocean["ymax"]),
+    expand = FALSE
   ) +
-  theme_minimal() +
-  theme(
-    legend.position = c(0.01, 0.01),   # bottom-left inside plot area
-    legend.justification = c(0, 0),
-    legend.background = element_rect(fill = alpha("white", 0.6), color = NA), # remove border
-    legend.text = element_text(size = 8),
-    legend.key.size = unit(0.5, "cm"),  
-    legend.key.height = unit(0.5, "cm"),  
-    legend.key.width = unit(0.5, "cm"),
-    legend.title = element_text(size = 8, face = "bold"),
-    plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
-    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),  
-    panel.grid = element_blank(),
-    axis.text = element_blank(),
-    axis.ticks = element_blank()
-  ) +
-  coord_sf(expand = FALSE) +
-  annotation_scale(location = "br", width_hint = 0.15) +  
-  annotation_north_arrow(location = "tr", which_north = "true", 
-                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(
+    location    = "tr",
+    which_north = "true",
+    height      = unit(0.5, "cm"),
+    width       = unit(0.5, "cm")
+  )
 
-ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/Expert.png", 
-       plot = last_plot(), dpi = 1000, bg = "white")
+ggsave(
+  filename = file.path(out_dir, "trawl_effort_plot.png"),
+  plot     = trawl_effort_plot,
+  width    = 6.5, height = 7, dpi = 1000, bg = "white"
+)
 
-# criteria_weight <- (Equal + Expert) +
-#   theme(
-#     plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
-#     text = element_text(family = "Arial")  # Specify font family here
+
+pot_trawl <- econ_plot + trawl_effort_plot
+
+
+# shrink_legend <- function(p) {
+#   p + theme(
+#     legend.key.size  = unit(0.4, "cm"),
+#     legend.text      = element_text(size = 10),
+#     legend.title     = element_text(size = 12),
 #   )
-# 
-# ggsave("C:/Users/Bonsu/Desktop/Thuenen/writing/Paper 2/Fish data_Paper II/final images/new/formanuscript/weights1.png", 
-#        plot = last_plot(), dpi = 300, width = 10, height = 8, units = "in", bg = "white")
+# }
+
+
+ggsave(
+  file.path(out_dir, "pot_trawl.png"),
+  plot = pot_trawl, width = 10, height = 5, dpi = 1000, bg = "white"
+)
+
+
+
+
+##TRANSITIONED VESSEL######
+
+GRE6 <- FPO_geom %>% filter(VE_REF == "DEU002160300")
+View(GRE6)
+GRE6 <- work %>% filter(VE_REF == "DEU002160300")
+GRE6TBC <- GRE6 %>% filter(LE_GEAR == "TBC")
+GRE6FPO <- GRE6 %>% filter(LE_GEAR == "FPO")
+
+View(GRE6FPO)
+view(GRE6TBC)
+GRE6TBC <- GRE6TBC %>%
+  mutate(
+    SI_DATE = dmy(SI_DATE),   # Convert SI_DATE to Date format
+    year = year(SI_DATE)      # Extract the year from the date
+  )
+View(GRE6TBC)
+
+GRE6FPO <- GRE6FPO %>%
+  mutate(
+    SI_DATE = dmy(SI_DATE),   # Convert SI_DATE to Date format
+    year = year(SI_DATE)      # Extract the year from the date
+  )
+
+
+
+GRE6FPO_selected <- GRE6FPO %>%
+  dplyr::select(29:259, 345)
+
+GRE6TBC_selected <- GRE6TBC %>%
+  dplyr::select(29:259, 345)
+View(GRE6TBC_selected)
+
+
+FPOcol_sums <- colSums(GRE6FPO_selected , na.rm = TRUE)
+
+FPOcol_sums <- colSums(GRE6FPO_selected , na.rm = TRUE)
+
+summary_FPO <- data.frame(
+  column_name = names(FPOcol_sums),
+  sum_value = as.numeric(FPOcol_sums)
+)
+View(summary_FPO)
+
+
+
+TBCcol_sums <- colSums(GRE6TBC_selected , na.rm = TRUE)
+summary_TBC <- data.frame(
+  column_name = names(TBCcol_sums),
+  sum_value = as.numeric(TBCcol_sums)
+)
+View(summary_TBC)
+
+
+view(GRE6FPO_selected)
+
+
+joined_table <- left_join(summary_FPO, summary_TBC, by = "column_name")
+
+View(joined_table)
+selected_rows <- joined_table[c(24, 25, 57, 76, 96, 108, 138, 139, 171, 190, 210, 222, 229, 230, 231), ]
+
+View(selected_rows)
+
+
+selected_rows <- selected_rows %>%
+  rename(
+    FPO = sum_value.x,
+    TBC = sum_value.y
+  )
+
+
+eff_hrs_fpo <- selected_rows %>% filter(column_name == "eff_hrs") %>% pull(FPO)
+eff_hrs_tbc <- selected_rows %>% filter(column_name == "eff_hrs") %>% pull(TBC)
+
+df_catches <- selected_rows %>%
+  filter(column_name != "eff_hrs")
+View(df_catches)
+
+
+df_catches <- df_catches %>%
+  mutate(
+    FPO_per_hr = FPO / eff_hrs_fpo,
+    TBC_per_hr = TBC / eff_hrs_tbc
+  )
+
+options(scipen = 999)
 
 
 
 
 
-#################################### dumbbell plot#############################
-# Dumbbell plot with color coding based on ratio
 
 
 library(ggplot2)
 library(dplyr)
 library(tidyr)
+library(stringr)
 
-# Define colors
-soft_blue <- "#5A9BD5"
-soft_red <- "#D76C6C"
+# Step 1: Pivot, rename, and recategorize
+df_long <- df_catches %>%
+  dplyr::select(column_name, FPO_per_hr, TBC_per_hr) %>%
+  pivot_longer(cols = c(FPO_per_hr, TBC_per_hr),
+               names_to = "Gear",
+               values_to = "catch_per_hr") %>%
+  mutate(Gear = recode(Gear,
+                       "FPO_per_hr" = "Pots (FPO)",
+                       "TBC_per_hr" = "Beam trawl (TBC)")) %>%
+  # Rename column_name values
+  mutate(column_name = column_name %>%
+           str_replace("^LE_EURO_(\\w+)$", "\\1") %>%
+           str_replace("^LE_KG_(\\w+)$", "\\1 (kg)") %>%
+           str_replace("^rev_euro$", "Total") %>%
+           str_replace("^cat_kg$", "landings (kg)")) %>%
+  # Label groups
+  mutate(group = case_when(
+    column_name == "Total" ~ "Total",
+    column_name == "landings (kg)" ~ "landings (kg)",
+    str_detect(column_name, "\\(eu\\)") ~ "EURO",
+    str_detect(column_name, "\\(kg\\)") ~ "landings (kg)",
+    TRUE ~ "Other"
+  ))
+
+# Step 2: Order column_name levels to start with landings and revenue
+ordered_levels <- df_long %>%
+  distinct(column_name, group) %>%
+  arrange(factor(group, levels = c("landings (kg)", "Total", "EURO", "Other"))) %>%
+  pull(column_name)
+
+df_long$column_name <- factor(df_long$column_name, levels = ordered_levels)
+
+
+###########################################
+
+
+df_kg <- df_long %>% filter(group == "landings (kg)")
+
+df_eu <- df_long %>%
+  anti_join(df_kg, by = colnames(df_long))
 
 
 
-# Prepare data
-library(dplyr)
+library(forcats)
 
-data <- data.frame(
-  Windfarm = c("Alpha Ventus (DE01)", "DanTysk (DE02)", "Borkum Riffgrund 1 (DE04)", 
-               "Amrumbank West (DE05)", "Nordsee Ost (DE06)", "Meerwind Sud/Ost (DE07)", 
-               "Butendiek (DE08)", "Global Tech I(DE09)", "Trianel Windpark Borkum II (DE0K)",
-               "Hohe See (DE11)", "Sandbank (DE12)", "Gode Wind 1 and 2 (DE13)",
-               "Nordergrunde (DE20)", "Riffgat (DE21)", "BARD Offshore 1 (DE23)",
-               "Deutsche Bucht (DE24)", "Merkur (DE26)", "Trianel Windpark Borkum I (DE27)",
-               "Nordsee One (DE28)", "Borkum Riffgrund 2 (DE30)", "Kaskasi (DE33)",
-               "Veja Mate (DE36)", "Albatros (DE38)"),
-  Equalweights = c(0.516, 0.650, 0.622, 0.633, 0.490, 0.694, 0.530, 0.442, 0.537, 0.456, 0.580, 0.833, 0.635, 0.642, 0.312, 0.418, 0.565, 0.515, 0.715, 0.751, 0.615, 0.400, 0.444),
-  Expertweights = c(0.609, 0.626, 0.691, 0.669, 0.590, 0.739, 0.585, 0.512, 0.636, 0.498, 0.557, 0.840, 0.702, 0.735, 0.242, 0.490, 0.658, 0.608, 0.765, 0.773, 0.665, 0.397, 0.515),
-  Rank1 = c(15, 5, 9, 8, 17, 4, 14, 20, 13, 18, 11, 1, 7, 6, 23, 21, 12, 16, 3, 2, 10, 22, 19),
-  Rank2 = c(13, 12, 7, 8, 15, 4, 16, 19, 11, 20, 17, 1, 6, 5, 23, 21, 10, 14, 3, 2, 9, 22, 18)
-) %>%
-  mutate(Direction = ifelse(Rank1 == Rank2, "-", ifelse(Rank2 > Rank1, "↓", "↑")))
-
-
-# Reshape for points
-data_long <- data %>%
-  dplyr::select(Windfarm, Equalweights, Expertweights) %>%
-  pivot_longer(cols = c(Equalweights, Expertweights),
-               names_to = "Scenario", values_to = "Weight") %>%
-  mutate(Scenario = recode(Scenario,
-                           Equalweights = "Equal-weighted scenario",
-                           Expertweights = "Expert-weighted scenario"))
-
-# Max weight for arrow placement
-max_weight <- max(c(data$Equalweights, data$Expertweights))
-
-# Plot
-# Create a data frame for the median lines
-median_lines <- data.frame(
-  xintercept = c(0.564, 0.626),
-  Scenario = c("Equal-weighted median", "Expert-weighted median")
-)
-
-ggplot() +
-  geom_segment(data = data,
-               aes(x = Equalweights, xend = Expertweights,
-                   y = Windfarm, yend = Windfarm),
-               color = "darkgray", linewidth = 1.5) +
-  geom_point(data = data_long,
-             aes(x = Weight, y = Windfarm, color = Scenario),
-             size = 4) +
-  geom_text(data = data,
-            aes(x = max_weight + 0.05, y = Windfarm, label = Direction),
-            size = 6, color = "black", vjust = 0.5) +
-  
-  # Vertical median lines with legend
-  geom_vline(data = median_lines,
-             aes(xintercept = xintercept, color = Scenario),
-             linetype = "dashed", linewidth = 1) +
-  
-  scale_color_manual(
-    values = c(
-      "Equal-weighted scenario" = soft_blue,
-      "Expert-weighted scenario" = soft_red,
-      "Equal-weighted median" = soft_blue,
-      "Expert-weighted median" = soft_red
-    )
-  ) +
-  theme_minimal() +
+plot_eu <- ggplot(df_eu, aes(
+  x = fct_relevel(column_name, "Total", after = Inf),
+  y = catch_per_hr,
+  fill = Gear
+)) +
+  geom_bar(stat = "identity", position = "dodge") +
   labs(
-    x = "Weight",
-    y = "Windfarm",
-    caption = "Arrows represent a change in OWF suitability due to change in weight between scenarios.\nDashed lines show scenario medians."
+    #    title = "Catch per Hour (EU Values): Pots (FPO) vs Beam trawl (TBC)",
+    x = "Species / Category",
+    y = "Revenue (euros) per Hour",
+    fill = "Gear"
   ) +
+  theme_minimal(base_family = "Arial", base_size = 12) +
   theme(
-    axis.title.x = element_text(size = 16),
-    axis.title.y = element_text(size = 16),
-    axis.text.x = element_text(size = 14),
-    axis.text.y = element_text(size = 14),
-    legend.title = element_text(size = 14),
-    legend.text = element_text(size = 13),
-    legend.position = "bottom",
-    plot.caption = element_text(hjust = 1, size = 12, face = "italic", margin = margin(t = 10))
+    axis.text.x = element_text(size = 12, family = "Arial", angle = 45, hjust = 1),
+    axis.text.y = element_text(size = 12, family = "Arial"),
+    axis.title = element_text(size = 12, family = "Arial"),
+    legend.text = element_text(size = 12, family = "Arial"),
+    legend.title = element_text(size = 12, family = "Arial"),
+    plot.title = element_text(size = 14, family = "Arial", face = "bold")
   ) +
-  xlim(NA, max_weight + 0.1)
+  scale_fill_manual(values = c("Pots (FPO)" = "#1f78b4", "Beam trawl (TBC)" = "#33a02c"))
 
 
 
 
+plot_kg <- ggplot(df_kg, aes(x = column_name, y = catch_per_hr, fill = Gear)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  labs(
+    #title = "Catch per Hour (Landings in KG): Pots (FPO) vs Beam trawl (TBC)",
+    x = "Species / Category",
+    y = "Landings (kg) per Hour",
+    fill = "Gear"
+  ) +
+  theme_minimal(base_family = "Arial", base_size = 12) +
+  theme(
+    axis.text.x = element_text(size = 12, family = "Arial", angle = 45, hjust = 1),
+    axis.text.y = element_text(size = 12, family = "Arial"),
+    axis.title = element_text(size = 12, family = "Arial"),
+    legend.text = element_text(size = 12, family = "Arial"),
+    legend.title = element_text(size = 12, family = "Arial"),
+    plot.title = element_text(size = 14, family = "Arial", face = "bold")
+  ) +
+  scale_fill_manual(values = c("Pots (FPO)" = "#1f78b4", "Beam trawl (TBC)" = "#33a02c"))
 
-ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/DUmbell.png", 
+
+library(patchwork)
+
+# Modify plots individually
+plot_kg_clean <- plot_kg +
+  theme(
+    axis.title.x = element_blank(),  # Remove x label
+    axis.text.x = element_blank(),   # Remove x axis tick labels
+    axis.ticks.x = element_blank(),  # Remove x axis ticks
+    legend.position = "none",        # Hide legend
+    panel.grid.major = element_blank(),  # Remove major grid lines
+    panel.grid.minor = element_blank(),  # Remove minor grid lines
+    axis.line = element_line(colour = "black")  # Make x and y axis lines visible
+  )
+
+
+plot_eu_clean <- plot_eu +
+  theme(
+    axis.ticks.x = element_blank(),  # Remove x axis ticks
+    legend.position = "bottom",      # Shared legend here
+    legend.direction = "vertical",
+    panel.grid.major = element_blank(),  # Remove major grid lines
+    panel.grid.minor = element_blank(),  # Remove minor grid lines
+    axis.line = element_line(colour = "black")  # Make x and y axis lines visible
+  )
+
+
+# plot_kg_clean <- plot_kg +
+#   theme(
+#     axis.title.x = element_blank(),  # Remove x label
+#     axis.text.x = element_blank(),   # Remove x axis tick labels
+#     axis.ticks.x = element_blank(),  # Remove x axis ticks
+#     legend.position = "none"         # Hide legend
+#   )
+
+# plot_eu_clean <- plot_eu +
+#   theme(
+#     legend.position = "bottom",       # Shared legend here
+#     legend.direction = "vertical"
+#     )
+
+# Combine with patchwork
+combined_plot <- (plot_kg_clean / plot_eu_clean) +
+  plot_layout(guides = "collect") +
+  theme(legend.position = "bottom", legend.direction = "vertical")
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/single transitionednew.png", 
        plot = last_plot(), dpi = 1000, bg = "white")
 
 
 
 
+###################################################################################################
+
+# Filter out Inf and -Inf from lpue column
+specsum <- specsum[is.finite(specsum$lpue), ]
+
+specsum <- st_intersection(specsum, bbox_3857)
+
+specsum_summary <- specsum %>%
+  mutate(
+    category_landings_kg = cut(
+      landings,
+      breaks = c(1, 100, 2500, 5000, 10000, 25000, 50000, 100000, 500000, 1000000),
+      labels = c("1-100", "100-2500", "2500-5000", "5000-10000", 
+                 "10000-25000", "25000-50000", "50000-100000", 
+                 "100000-500000", "> 500000"),
+      include.lowest = TRUE
+    )
+  )
+
+
+ggplot() +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 0.8) +  # Fixed alpha=2 (max 1)
+  
+  # Add geom_sf for Sylt and Borkum to draw black borders (outlines)
+  
+  geom_sf(data = specsum_summary, aes(fill = category_landings_kg), color = NA) +   
+  scale_fill_viridis_d(
+    option = "A",
+    direction = -1,
+    guide = guide_legend(reverse = TRUE),
+    na.value = "transparent"
+  ) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +  
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +  
+  # Labels for Sylt and Borkum
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), 
+               color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), 
+               color = "black", size = 2, nudge_y = 0.1) +
+  
+  geom_sf(data = GNS1, fill = NA, color = "black", size = 0.8) +  # Toned down size=10 (too thick)
+  geom_sf(data = NM, fill = NA, color = "grey80", alpha = 0.5, linetype = "dashed") + 
+  
+  geom_sf(data = world_cropped1, fill = "grey70", color = NA, size = 0.3) +
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", alpha = 0.5) +  # EEZ layer
+  geom_sf(data = OWFNS, fill = NA, color = "black", alpha = 0.7) +  # Fixed aes(color=...) to just color="black"
+  
+  labs(
+    fill = "Landings (kg)", 
+    color = "Legend"
+  ) +
+  
+  theme_minimal() +
+  theme(
+    legend.position = c(0.01, 0.01),   # bottom-left inside plot area
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA), # remove border
+    legend.text = element_text(size = 12),
+    legend.key.size = unit(0.5, "cm"),  
+    legend.key.height = unit(0.5, "cm"),  
+    legend.key.width = unit(0.5, "cm"),
+    legend.title = element_text(size = 12, face = "bold"),
+    plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
+    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),  
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +  
+  annotation_north_arrow(location = "tr", which_north = "true", 
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))  # North arrow in the top-right cornerr
+
+
+ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/activelikepassive_CRELBE.png", 
+       plot = last_plot(), dpi = 1000,, bg = "white")
+
+
+######################################################################################################################
 
 
 
@@ -1560,74 +3532,62 @@ ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/DUmbe
 
 
 
+#F...FINAL PLOTS
+
+# PLOT 1 MAXIMUM LOO CHANGES ------------------
 
 
+# PLOT 2 POTENTIAL OWF CANDIDATES FOR BOTH SPECIES ------------------
 
+### plot OWF ranking for both species##########
+bbcc <- cre %>%
+  left_join(
+    OWFNS %>%
+      dplyr::rename(WindfarmID = WindfarmId) %>%
+      dplyr::select(WindfarmID, geometry),
+    by = "WindfarmID"
+  ) %>%
+  sf::st_as_sf()
 
-
-
-
-
-
-
-
-### plot the maps of all criteria##########
-
-
-install.packages("ggnewscale")
-
-library(ggnewscale)
-
-Distance_hotspot <- ggplot() +
+crabrank_plot <- ggplot() +
+  # Background layers
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
   geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
   
-  # 1️⃣ Continuous fill: distance
-  geom_sf(data = Distances, aes(fill = distance_to_nearest_hotspot), color = NA) +
-  scale_fill_viridis_c(option = "plasma", direction = 1, name = "Distance (km)") +
-  
-  new_scale_fill() +  # 👈 resets fill mapping
-  
-  # 2️⃣ Discrete fill: landings category (no legend)
-  geom_sf(
-    data = pot_activity_summary,
-    aes(fill = landings_category),
-    color = NA,
-    show.legend = FALSE   # 👈 hides the landings legend
-  ) +
-  scale_fill_manual(
-    values = gray.colors(
-      n = length(unique(pot_activity_summary$landings_category)),
-      start = 0.9, end = 0.1, gamma = 1
-    ),
-    na.translate = FALSE
+  # Distance layer (continuous)
+  geom_sf(data = bbcc, aes(fill = Score_class), color = NA) +
+  scale_fill_viridis_d(
+    option = "F",
+    direction = -1,
+    name = "OWF Potential (CRE)"
   ) +
   
   # Other map layers
-  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", size = 10) +
   geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
   geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
   geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
   geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
   geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
   geom_text_repel(
-    data = scebario1_plot,
+    data = OWFNS,
     aes(geometry = geometry, label = WindfarmId),
     stat = "sf_coordinates",
     size = 2, color = "black",
     nudge_y = 0.1,
     max.overlaps = 100
   ) +
-  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
   
   # Theme
   theme_minimal() +
   theme(
-    legend.position = c(0.02, 0.02),
+    legend.position = c(0.02, 0.02),   
     legend.justification = c(0, 0),
     legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
     legend.text = element_text(size = 7),
     legend.title = element_text(size = 7, face = "bold"),
-    legend.key.width = unit(0.5, "cm"),
+    legend.spacing.x = unit(0.5, "cm"),
+    legend.box.spacing = unit(0.8, "cm"),
     panel.border = element_rect(fill = NA, color = "black", size = 0.5),
     panel.grid = element_blank(),
     axis.text = element_blank(),
@@ -1638,15 +3598,102 @@ Distance_hotspot <- ggplot() +
   annotation_north_arrow(location = "tr", which_north = "true",
                          height = unit(0.5, "cm"), width = unit(0.5, "cm"))
 
-
-ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/hotspot.png", 
-       plot = last_plot(), dpi = 1000, bg = "white")
-
-
-
+ggsave(
+  file.path(out_dir, "crabrank_plot.png"),
+  plot = crabrank_plot, width = 8, height = 7, dpi = 1000, bg = "white"
+)
 
 
+eell <- lob %>%
+  left_join(
+    OWFNS %>%
+      dplyr::rename(WindfarmID = WindfarmId) %>%
+      dplyr::select(WindfarmID, geometry),
+    by = "WindfarmID"
+  ) %>%
+  sf::st_as_sf()
 
+lobrank_plot <- ggplot() +
+  # Background layers
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
+  
+  # Distance layer (continuous)
+  geom_sf(data = eell, aes(fill = Score_class), color = NA) +
+  scale_fill_viridis_d(
+    option = "E",
+    direction = -1,
+    name = "OWF Potential (LBE)"
+  ) +
+  
+  # Other map layers
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = OWFNS,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  
+  # Theme
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),   
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 7, face = "bold"),
+    legend.spacing.x = unit(0.5, "cm"),
+    legend.box.spacing = unit(0.8, "cm"),
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+ggsave(
+  file.path(out_dir, "lobrank_plot.png"),
+  plot = lobrank_plot, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+
+
+
+theme(
+  legend.text = element_text(size = ),
+  legend.title = element_text(size = 7, face = "bold")
+)
+
+rank_plot <- wrap_plots (crabrank_plot + lobrank_plot)
+ggsave(
+  file.path(out_dir, "rank_plot.png"),
+  plot = rank_plot, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+
+
+# PLOT 3 SIX OWF CRITERIA MAPS ------------------
+### Port distance#####
+
+Portdis_plot <- Port_criteria %>%
+  left_join(
+    OWFNS %>%
+      dplyr::rename(WindfarmID = WindfarmId) %>%
+      dplyr::select(WindfarmID, geometry),
+    by = "WindfarmID"
+  ) %>%
+  sf::st_as_sf()
 
 Llibrary(dplyr)
 
@@ -1659,19 +3706,20 @@ selected_harbours <- harbor_sf %>%
 
 
 library(dplyr)
+library(ggrepel)
 
 selected_harbours <- selected_harbours %>%
   mutate(count = c(216, 47, 39, 25, 15, 13, 9, 4, 4, 3, 1, 1, 1))
 
 
 
-Distance_harbour <- ggplot() +
+port_dist <- ggplot() +
   # Background layers
   geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
   geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
   
   # Continuous fill: distance to Norddeich
-  geom_sf(data = Distances, aes(fill = NorddeichDist), color = NA) +
+  geom_sf(data = Portdis_plot, aes(fill = weighted_mean_dist_port_km), color = NA) +
   scale_fill_viridis_c(option = "plasma", direction = 1, name = "Distance (km)") +
   
   new_scale_fill() +  # reset fill mapping
@@ -1696,14 +3744,14 @@ Distance_harbour <- ggplot() +
   ) +
   
   # Other map layers
-  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", size = 10) +
   geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
   geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
   geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
   geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
   geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
   geom_text_repel(
-    data = scebario1_plot,
+    data = OWFNS,
     aes(geometry = geometry, label = WindfarmId),
     stat = "sf_coordinates",
     size = 2, color = "black",
@@ -1732,72 +3780,279 @@ Distance_harbour <- ggplot() +
                          height = unit(0.5, "cm"), width = unit(0.5, "cm"))
 
 
-ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/harbour.png", 
-       plot = last_plot(), dpi = 1000, bg = "white")
+ggsave(
+  file.path(out_dir, "port_dista.png"),
+  plot = port_dist, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+##hotspot#####
+
+hotspot <- Hotspot_criteria %>%
+  left_join(
+    OWFNS %>%
+      dplyr::rename(WindfarmID = WindfarmId) %>%
+      dplyr::select(WindfarmID, geometry),
+    by = "WindfarmID"
+  ) %>%
+  sf::st_as_sf()
 
 
 
 
 
+library(ggnewscale)
 
-
-
-foundation <- ggplot() +
+hotspot_plot <- ggplot() +
   # Background layers
-  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 0.8) +
   geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
   
-  # OWF foundation points (very small on map)
-  geom_sf(
-    data = OWFfoundation,
-    aes(color = Foundation),
-    shape = 16,
-    size = 0.1,      # tiny points on the map
-    show.legend = TRUE
+  # Distance layer (continuous)
+  geom_sf(data = hotspot, aes(fill = distance_to_nearest_hotspot), color = NA) +
+  scale_fill_viridis_c(
+    option = "viridis",
+    direction = 1,
+    name = "Distance (km)",
+    guide = guide_colorbar(order = 1)  # Set order explicitly
   ) +
   
-  # Other features
-  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
-  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
-  geom_sf(data = OWFNS, fill = NA, color = "black", alpha = 0.7) +
+  new_scale_fill() +  # Reset fill for hotspot
   
-  # Sylt and Borkum
+  # Hotspot points (discrete)
+  geom_sf(data = hotspot_sf, aes(fill = hotspot), color = NA) +
+  scale_fill_manual(
+    values = sig_colours,
+    name = "Hotspot (Gi* cluster)",
+    na.value = "grey90",
+    guide = guide_legend(order = 2)  # Hotspot legend above distance
+  ) +
+  
+  # Other map layers
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
   geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
   geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
   geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
   geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
-  
-  # Windfarm labels
   geom_text_repel(
-    data = scebario1_plot,
+    data = OWFNS,
     aes(geometry = geometry, label = WindfarmId),
     stat = "sf_coordinates",
-    size = 2,
-    color = "black",
+    size = 2, color = "black",
     nudge_y = 0.1,
     max.overlaps = 100
-  ) +
-  
-  # Use the original colors (as before) and make legend icons bigger
-  scale_color_manual(
-    values = color_map,                      # your previous color mapping
-    guide = guide_legend(override.aes = list(size = 4))  # bigger legend symbols
   ) +
   
   # Theme
   theme_minimal() +
   theme(
-    legend.position = c(0.01, 0.01),
+    legend.position = c(0.02, 0.02),   
     legend.justification = c(0, 0),
     legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
-    legend.text = element_text(size = 8),
-    legend.title = element_text(size = 8, face = "bold"),
-    plot.margin = margin(0.01, 0.01, 0.01, 0.01, "cm"),
-    panel.border = element_rect(fill = NA, color = "black", linewidth = 0.5),
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 7, face = "bold"),
+    legend.spacing.x = unit(0.5, "cm"),
+    legend.box.spacing = unit(0.8, "cm"),
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
     panel.grid = element_blank(),
     axis.text = element_blank(),
     axis.ticks = element_blank()
   ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+ggsave(
+  file.path(out_dir, "hotspot_fish.png"),
+  plot = hotspot_plot, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+
+
+##Age#####
+
+Age_plot <- ggplot() +
+  # Background layers
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
+  
+  # Distance layer (continuous)
+  geom_sf(data = Age_criteria, aes(fill = Age_OWF), color = NA) +
+  scale_fill_viridis_c(
+    option = "F",
+    direction = -1,
+    name = "Age (Years)",
+    guide = guide_colorbar(order = 1)  # Set order explicitly
+  ) +
+  
+  # Other map layers
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = OWFNS,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  
+  # Theme
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),   
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 7, face = "bold"),
+    legend.spacing.x = unit(0.5, "cm"),
+    legend.box.spacing = unit(0.8, "cm"),
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+
+ggsave(
+  file.path(out_dir, "Age.png"),
+  plot = Age_plot, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+
+
+
+##foundation#####
+foundation <- Foundation_criteria %>%
+  left_join(
+    OWFNS %>%
+      dplyr::rename(WindfarmID = WindfarmId) %>%
+      dplyr::select(WindfarmID, geometry),
+    by = "WindfarmID"
+  ) %>%
+  sf::st_as_sf()
+
+library(ggplot2)
+library(ggrepel)
+library(sf)
+
+foundation_plot <- ggplot() +
+  # Background layers
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
+  
+  # Foundation points
+  geom_sf(
+    data = OWFfoundation,
+    aes(color = Foundation),
+    shape = 16,
+    size = 0.1,
+    show.legend = TRUE
+  ) +
+  
+  # Other map layers
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_text_repel(
+    data = OWFNS,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  
+  # Make legend points bigger
+  scale_color_discrete(
+    guide = guide_legend(override.aes = list(size = 4))
+  ) +
+  
+  # Theme
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 8),
+    legend.title = element_text(size = 8, face = "bold"),
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  coord_sf(expand = FALSE) +
+  annotation_scale(location = "br", width_hint = 0.15) +
+  annotation_north_arrow(location = "tr", which_north = "true",
+                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+ggsave(
+  file.path(out_dir, "foundation.png"),
+  plot = foundation_plot, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+
+
+##Experience#####
+Experience_plot <- ggplot() +
+  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
+  
+  # Convert Experience to factor
+  geom_sf(data = Developer_criteria, aes(fill = factor(Experience)), color = NA) +
+  
+  scale_fill_viridis_d(
+    option = "E", 
+    direction = 1,
+    name = "Developer experience",
+    labels = c(
+      "0" = "None",
+      "0.33" = "Active fisheries",
+      "0.67" = "Experimental passive fisheries",
+      "1" = "Practical passive fisheries"
+    )
+  ) +
+  
+  geom_sf(data = DEEEZ1, fill = NA, color = "black", size = 10) +
+  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+  
+  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+  
+  geom_text_repel(
+    data = OWFNS,
+    aes(geometry = geometry, label = WindfarmId),
+    stat = "sf_coordinates",
+    size = 2, color = "black",
+    nudge_y = 0.1,
+    max.overlaps = 100
+  ) +
+  
+  theme_minimal() +
+  theme(
+    legend.position = c(0.02, 0.02),
+    legend.justification = c(0, 0),
+    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+    legend.text = element_text(size = 7),
+    legend.title = element_text(size = 7, face = "bold"),
+    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+    panel.grid = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank()
+  ) +
+  
   coord_sf(expand = FALSE) +
   annotation_scale(location = "br", width_hint = 0.15) +
   annotation_north_arrow(
@@ -1807,122 +4062,335 @@ foundation <- ggplot() +
     width = unit(0.5, "cm")
   )
 
-
-
-ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/foundation.png", 
-       plot = last_plot(), dpi = 1000, bg = "white")
-
-
-
+ggsave(
+  file.path(out_dir, "Developer.png"),
+  plot = Experience_plot, width = 8, height = 7, dpi = 1000, bg = "white"
+)
 
 
 
+##species occurence #############
+
+# ── Main loop ─────────────────────────────────────────────────
+all_plots <- list()
+
+for (sp in names(species_inputs)) {
+  
+  sp_info <- species_inputs[[sp]]
+  cat(sprintf("\nBuilding plots for %s...\n", sp_info$label))
+  
+  # ── Rebuild raster from df for plotting ─────────────────────
+  poc_r <- sp_info$df %>%
+    dplyr::select(x, y, poc = all_of(sp_info$col)) %>%
+    filter(!is.na(poc)) %>%
+    terra::rast(type = "xyz", crs = "EPSG:3857")
+  
+  poc_df <- as.data.frame(poc_r, xy = TRUE) %>%
+    setNames(c("x", "y", "poc")) %>%
+    filter(!is.na(poc))
+  
+  # ── Join criteria stats back to OWF spatial object ──────────
+  # criteria table already has: WindfarmID, n_pixels_valid,
+  # poc_weighted_mean, poc_mean, poc_max, poc_p90,
+  # coverage_flag, LOB_std / CRE_std
+  owf_plot <- owf_base_plot %>%
+    left_join(
+      sp_info$criteria %>% dplyr::rename(WindfarmId = WindfarmID),
+      by = "WindfarmId"
+    )
+  
+  # ── Console flag summary ─────────────────────────────────────
+  cat("  Pixel coverage flags:\n")
+  print(table(owf_plot$coverage_flag))
+  
+  # ── PLOT 1: PoC raster + OWF outlines ───────────────────────
+  p11 <- ggplot() +
+    geom_sf(data = world_cropped, fill = "grey70", color = "black", size = 0.5) +
+    geom_sf(data = ocean_cropped, fill = "aliceblue", color = NA, alpha = 2) +
+    geom_raster(data = poc_df,
+                aes(x = x, y = y, fill = poc)) +
+    scale_fill_gradient(low    = "lightyellow",
+                        high   = sp_info$color_high,
+                        name   = "PoC",
+                        limits = c(0, 1),) +
+    #labels = percent_format()) +
+    geom_sf(data = GNS, fill = NA, color = "black", size = 10) +
+    geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+    geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+    geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+    geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+    geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+    geom_sf(data = OWFNS, fill = NA, color = "black", linewidth = 0.3) +
+    geom_text_repel(
+      data = OWFNS,
+      aes(geometry = geometry, label = WindfarmId),
+      stat = "sf_coordinates",
+      size = 2, color = "black",
+      nudge_y = 0.1,
+      max.overlaps = 100
+    ) +
+    theme_minimal() +
+    theme(
+      legend.position = c(0.02, 0.02),
+      legend.justification = c(0, 0),
+      legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+      legend.text = element_text(size = 8),
+      legend.title = element_text(size = 8, face = "bold"),
+      # panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+      panel.grid = element_blank(),
+      axis.text = element_blank(),
+      axis.ticks = element_blank()
+    ) +
+    coord_sf(expand = FALSE) +
+    annotation_scale(location = "br", width_hint = 0.15) +
+    annotation_north_arrow(location = "tr", which_north = "true",
+                           height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+  
+  # ── PLOT 2: Weighted mean PoC per OWF choropleth ────────────
+  p12 <- ggplot() +
+    geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
+    geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +
+    geom_sf(data = owf_plot,
+            aes(fill = poc_weighted_mean),
+            color = "white", linewidth = 0.2) +
+    scale_fill_gradient(low      = "lightyellow",
+                        high     = sp_info$color_high,
+                        name     = "Weighted Mean PoC",
+                        limits = range(owf_plot$poc_weighted_mean, na.rm = TRUE),
+                        na.value = "grey50",) +
+    #labels   = percent_format()) +
+    geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
+    geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+    geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+    geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+    geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+    geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+    geom_text_repel(
+      data = OWFNS,
+      aes(geometry = geometry, label = WindfarmId),
+      stat = "sf_coordinates",
+      size = 2, color = "black",
+      nudge_y = 0.1,
+      max.overlaps = 100
+    ) +
+    theme_minimal() +
+    theme(
+      legend.position = c(0.02, 0.02),
+      legend.justification = c(0, 0),
+      legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+      legend.text = element_text(size = 8),
+      legend.title = element_text(size = 8, face = "bold"),
+      panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+      panel.grid = element_blank(),
+      axis.text = element_blank(),
+      axis.ticks = element_blank()
+    ) +
+    coord_sf(expand = FALSE) +
+    annotation_scale(location = "br", width_hint = 0.15) +
+    annotation_north_arrow(location = "tr", which_north = "true",
+                           height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+  
+  # ── PLOT 3: Coverage flag map ────────────────────────────────
+  p3 <- ggplot() +
+    geom_sf(data = world_cropped, fill = "grey70", color = "black", size = 0.5) +
+    geom_sf(data = ocean_cropped, fill = "aliceblue", color = NA, alpha = 2) +
+    geom_sf(data = owf_plot,
+            aes(fill = coverage_flag),
+            color = "white", linewidth = 0.2) +
+    scale_fill_manual(values = flag_colours,
+                      name   = "Pixel coverage",
+                      drop   = FALSE) +
+    geom_sf(data = GNS, fill = NA, color = "black", size = 10) +
+    geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
+    geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
+    geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
+    geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
+    geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
+    geom_text_repel(
+      data = OWFNS,
+      aes(geometry = geometry, label = WindfarmId),
+      stat = "sf_coordinates",
+      size = 2, color = "black",
+      nudge_y = 0.1,
+      max.overlaps = 100
+    ) +
+    theme_minimal() +
+    theme(
+      legend.position = c(0.02, 0.02),
+      legend.justification = c(0, 0),
+      legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
+      legend.text = element_text(size = 8),
+      legend.title = element_text(size = 8, face = "bold"),
+      panel.border = element_rect(fill = NA, color = "black", size = 0.5),
+      panel.grid = element_blank(),
+      axis.text = element_blank(),
+      axis.ticks = element_blank()
+    ) +
+    coord_sf(expand = FALSE) +
+    annotation_scale(location = "br", width_hint = 0.15) +
+    annotation_north_arrow(location = "tr", which_north = "true",
+                           height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+  
+  # ── PLOT 4: Pixel count vs PoC scatter ──────────────────────
+  scatter_df <- sp_info$criteria %>%
+    filter(!is.na(poc_weighted_mean))
+  
+  p4 <- ggplot(scatter_df,
+               aes(x     = n_pixels_valid,
+                   y     = poc_weighted_mean,
+                   color = coverage_flag,
+                   label = WindfarmID)) +
+    geom_point(size = 2.5, alpha = 0.85) +
+    ggrepel::geom_text_repel(size = 2.5, max.overlaps = 15,
+                             color = "grey30") +
+    scale_color_manual(values = flag_colours,
+                       name   = "Coverage flag") +
+    scale_y_continuous(labels = percent_format(),
+                       limits = c(0, 1)) +
+    scale_x_continuous(trans  = "log1p",
+                       breaks = c(0, 1, 2, 5, 10, 25,
+                                  50, 100, 250, 500)) +
+    geom_vline(xintercept = 5, linetype = "dashed",
+               color = "#d7191c", linewidth = 0.5) +
+    annotate("text", x = 6, y = 0.05,
+             label = "Sparse threshold\n(5 px)",
+             size  = 2.5, color = "#d7191c", hjust = 0) +
+    labs(title    = sprintf("%s — Pixel Count vs PoC", sp_info$label),
+         subtitle = "x-axis log scale | labelled = WindfarmID",
+         x        = "Valid pixels (log scale)",
+         y        = "Weighted mean PoC") +
+    theme_minimal(base_size = 10) +
+    theme(legend.position = "bottom",
+          plot.title      = element_text(size = 10, face = "bold"),
+          plot.subtitle   = element_text(size = 8,  color = "grey40"))
+  
+  all_plots[[sp]] <- list(p11 = p11, p12 = p12, p3 = p3, p4 = p4)
+  
+  # ── 2×2 panel — save directly without printing to viewer ─────
+  # (avoids RStudio plot window size error for complex patchworks)
+  combined <- (p11 | p12) / (p3 | p4) +
+    plot_annotation(
+      title = sp_info$label,
+      theme = theme(plot.title = element_text(size  = 13,
+                                              face  = "bold",
+                                              hjust = 0.5))
+    )
+  
+  ggsave(
+    filename = file.path(out_dir,
+                         sprintf("%s_poc_diagnostic.png", sp_info$short)),
+    plot     = combined,
+    width    = 14, height = 10, dpi = 300, bg = "white"
+  )
+  cat(sprintf("  Saved: %s/%s_poc_diagnostic.png\n",
+              out_dir, sp_info$short))
+}
+
+# ── Side-by-side species comparison ───────────────────────────
+comparison_plot <- (all_plots[["LOB"]]$p1 | all_plots[["CRE"]]$p1) +
+  plot_annotation(
+    title    = "Potential of Occurrence — Lobster vs Brown Crab",
+    subtitle = "North Sea OWFs overlaid",
+    theme    = theme(
+      plot.title    = element_text(size = 12, face = "bold", hjust = 0.5),
+      plot.subtitle = element_text(size = 9,  hjust = 0.5,  color = "grey40")
+    )
+  )
+
+ggsave(
+  file.path(out_dir, "species_comparison_poc.png"),
+  plot   = comparison_plot,
+  width  = 16, height = 7, dpi = 300, bg = "white"
+)
+cat(sprintf("Saved: %s/species_comparison_poc.png\n", out_dir))
+
+
+
+lc <- all_plots[["LOB"]]$p11
+cc <- all_plots[["CRE"]]$p11
+cw <- all_plots[["CRE"]]$p12
+lw <- all_plots[["LOB"]]$p12
 
 
 
 
-Age <- ggplot() +
-  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
-  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +  
-  geom_sf(data = Age_criteria, aes(fill = Age), color = NA) +  
-  scale_fill_viridis_c(option = "F", direction = -1) +
-  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
-  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
-  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
-  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
-  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
-  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
-  geom_text_repel(
-    data = scebario1_plot,
-    aes(geometry = geometry, label = WindfarmId),
-    stat = "sf_coordinates",
-    size = 2, color = "black",
-    nudge_y = 0.1,
-    max.overlaps = 100
-  ) +
-  theme_minimal() +
-  theme(
-    legend.position = c(0.02, 0.02),   # bottom-left for continuous fill
-    legend.justification = c(0, 0),
-    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
-    legend.text = element_text(size = 7),
-    legend.title = element_text(size = 7, face = "bold"),
-    legend.spacing.x = unit(0.5, "cm"),   # space between multiple legends
-    legend.box.spacing = unit(0.8, "cm"), # extra space between legends
-    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
-    panel.grid = element_blank(),
-    axis.text = element_blank(),
-    axis.ticks = element_blank()
-  ) +
-  coord_sf(expand = FALSE) +
-  annotation_scale(location = "br", width_hint = 0.15) +
-  annotation_north_arrow(location = "tr", which_north = "true",
-                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+ggsave(
+  file.path(out_dir, "cc.png"),
+  plot = cc, width = 8, height = 7, dpi = 1000, bg = "white"
+)
 
 
-ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/Age.png", 
-       plot = last_plot(), dpi = 1000, bg = "white")
+ggsave(
+  file.path(out_dir, "lc.png"),
+  plot = lc, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+ggsave(
+  file.path(out_dir, "cw.png"),
+  plot = cw, width = 8, height = 7, dpi = 1000, bg = "white"
+)
+
+
+ggsave(
+  file.path(out_dir, "lw.png"),
+  plot = lw, width = 8, height = 7, dpi = 1000, bg = "white"
+)
 
 
 
 
 
 
+##one image with all criteria and its elements##############
 
-Experience <- ggplot() +
-  geom_sf(data = world_cropped1, fill = "grey70", color = "black", size = 0.5) +
-  geom_sf(data = ocean_cropped1, fill = "aliceblue", color = NA, alpha = 2) +  
-  geom_sf(data = Developer_criteria, aes(fill = Experience), color = NA) +  
-  scale_fill_viridis_d(
-    option = "E", 
-    direction = 1,
-    labels = c("0" = "None", "1" = "Passive fisheries", "2" = "Active fisheries")) +
-  geom_sf(data = GNS1, fill = NA, color = "black", size = 10) +
-  geom_sf(data = NM, fill = NA, color = "grey9", size = 5) +
-  geom_sf(data = Sylt, fill = NA, color = "steelblue", size = 20) +
-  geom_sf(data = Borkum, fill = NA, color = "steelblue", size = 20) +
-  geom_sf_text(data = Sylt, aes(label = "Sylt Outer Reef"), color = "black", size = 2, nudge_y = 0.1) +
-  geom_sf_text(data = Borkum, aes(label = "Borkum Reef Ground"), color = "black", size = 2, nudge_y = 0.1) +
-  geom_text_repel(
-    data = scebario1_plot,
-    aes(geometry = geometry, label = WindfarmId),
-    stat = "sf_coordinates",
-    size = 2, color = "black",
-    nudge_y = 0.1,
-    max.overlaps = 100
-  ) +
-  theme_minimal() +
-  theme(
-    legend.position = c(0.02, 0.02),   # bottom-left for continuous fill
-    legend.justification = c(0, 0),
-    legend.background = element_rect(fill = alpha("white", 0.6), color = NA),
-    legend.text = element_text(size = 7),
-    legend.title = element_text(size = 7, face = "bold"),
-    legend.spacing.x = unit(0.5, "cm"),   # space between multiple legends
-    legend.box.spacing = unit(0.8, "cm"), # extra space between legends
-    panel.border = element_rect(fill = NA, color = "black", size = 0.5),
-    panel.grid = element_blank(),
-    axis.text = element_blank(),
-    axis.ticks = element_blank()
-  ) +
-  coord_sf(expand = FALSE) +
-  annotation_scale(location = "br", width_hint = 0.15) +
-  annotation_north_arrow(location = "tr", which_north = "true",
-                         height = unit(0.5, "cm"), width = unit(0.5, "cm"))
+# Apply smaller legend text to every plot before combining
+shrink_legend <- function(p) {
+  p + theme(
+    legend.key.size  = unit(0.4, "cm"),
+    legend.text      = element_text(size = 6),
+    legend.title     = element_text(size = 5),
+  )
+}
+
+criteria_together <- wrap_plots(
+  shrink_legend(port_dist),
+  shrink_legend(hotspot_plot),
+  shrink_legend(Age_plot),
+  shrink_legend(foundation_plot),
+  shrink_legend(Experience_plot),
+  shrink_legend(cw),
+  shrink_legend(lw),
+  plot_spacer(),
+  ncol   = 4,
+  nrow   = 2,
+  guides = "keep"
+)
+
+ggsave(
+  file.path(out_dir, "criteria_together.png"),
+  plot  = criteria_together,
+  dpi   = 1000,
+  bg    = "white"
+)
 
 
-ggsave("P:/Thuenen/All/writing/Paper 2/Fish data_Paper II/final images/new/Experience.png", 
-       plot = last_plot(), dpi = 1000, bg = "white")
+ggsave(
+  file.path(out_dir, "criteria_together.png"),
+  plot = criteria_together, width = 16, height = 10, dpi = 1000, bg = "white"
+)
 
 
 
 
 
+# PLOT 4 POT FISHING EFFORT AND LANDINGS ------------------ DONE
+
+
+# PLOT 5 LPUE AT VARIOUS DISTANCES FROM OWFs ------------------ DONE
 
 
 
-
-###########################################END###################################################
+# PLOT 6 ECON VIABLE POT AND OVERLAPPING TRAWL EFFORT ------------------ DONE
 
 
 
